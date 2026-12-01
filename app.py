@@ -1,0 +1,563 @@
+import json
+import os
+import re
+import smtplib
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+from mail_sender import send_payment_confirmation, send_reply
+
+
+TABLE = "innovatia_2026_registrations"
+PAYMENTS_TABLE = "verified_teams"
+PAGE_SIZE = 50
+QUERY_FIELDS = (
+    "registration_id,payment_status,m1_name,m1_email,m2_name,m2_email,"
+    "suggestions_query,query_email_sent"
+)
+PAYMENT_LIST_FIELDS = (
+    "registration_id,event_name,team_name,payment_amount,payment_status,"
+    "verification_status,m1_name,m1_email,m2_name,m2_email,query_email_sent,"
+    "payment_confirmation_email_sent"
+)
+COPY_FIELDS = (
+    "college,created_at,department,email,event_name,expectations,Expectations,"
+    "full_name,m1_alt_phone,m1_college,m1_department,m1_email,"
+    "m1_food_preference,m1_name,m1_whatsapp,m1_year,m2_alt_phone,m2_college,"
+    "m2_department,m2_email,m2_food_preference,m2_name,m2_whatsapp,m2_year,"
+    "payment_amount,phone,registration_id,registration_type,team_name,"
+    "verification_status,year_of_study"
+)
+COPY_FIELD_NAMES = tuple(COPY_FIELDS.split(","))
+
+
+def supabase_request(query, method="GET", payload=None, prefer=None):
+    base_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
+    api_key = os.environ.get("SUPABASE_KEY", "")
+    if not base_url or not api_key:
+        raise RuntimeError("Set SUPABASE_URL and SUPABASE_KEY environment variables.")
+
+    url = f"{base_url}/rest/v1/{TABLE}?{urlencode(query, doseq=True)}"
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {
+        "apikey": api_key,
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/json",
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if prefer:
+        headers["Prefer"] = prefer
+    request = Request(
+        url,
+        data=body,
+        headers=headers,
+        method=method,
+    )
+    with urlopen(request, timeout=20) as response:
+        response_body = response.read()
+    if not response_body:
+        return []
+    result = json.loads(response_body.decode("utf-8"))
+    if not isinstance(result, list):
+        raise RuntimeError("Supabase returned an unexpected response.")
+    return result
+
+
+def mark_registration_email_sent(registration_id, column):
+    if column not in ("query_email_sent", "payment_confirmation_email_sent"):
+        raise ValueError("Unsupported email-status column.")
+    rows = supabase_request(
+        {
+            "registration_id": f"eq.{registration_id}",
+            "select": "registration_id",
+        },
+        method="PATCH",
+        payload={column: True},
+        prefer="return=representation",
+    )
+    if not rows:
+        raise RuntimeError("Registration email status could not be updated.")
+
+
+def payments_supabase_request(query, method="GET", payload=None, prefer=None):
+    base_url = os.environ.get("PAYMENTS_SUPABASE_URL", "").rstrip("/")
+    api_key = os.environ.get("PAYMENTS_SUPABASE_KEY", "")
+    if not base_url or not api_key:
+        raise RuntimeError(
+            "Set PAYMENTS_SUPABASE_URL and PAYMENTS_SUPABASE_KEY in the local .env file."
+        )
+
+    url = f"{base_url}/rest/v1/{PAYMENTS_TABLE}?{urlencode(query, doseq=True)}"
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {
+        "apikey": api_key,
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/json",
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if prefer:
+        headers["Prefer"] = prefer
+    request = Request(url, data=body, headers=headers, method=method)
+    with urlopen(request, timeout=20) as response:
+        response_body = response.read()
+    if not response_body:
+        return []
+    result = json.loads(response_body.decode("utf-8"))
+    if not isinstance(result, list):
+        raise RuntimeError("Payments Supabase returned an unexpected response.")
+    return result
+
+
+def get_verified_team(registration_id):
+    rows = payments_supabase_request(
+        {
+            "select": "registration_id,payment_status,payment_confirmation_email_sent,imported_at,verified_at",
+            "registration_id": f"eq.{registration_id}",
+            "limit": "2",
+        }
+    )
+    if len(rows) > 1:
+        raise RuntimeError(
+            "Multiple verified_teams rows match this registration ID; resolve duplicates first."
+        )
+    return rows[0] if rows else None
+
+
+def database_error_code(error):
+    try:
+        body = json.loads(error.read().decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return "unknown"
+    return str(body.get("code", "unknown"))
+
+
+def sync_verified_team(registration, payment_sent=False):
+    registration_id = str(registration["registration_id"])
+    existing = get_verified_team(registration_id)
+    payload = {field: registration.get(field) for field in COPY_FIELD_NAMES}
+    payload["team_size"] = 2 if registration.get("m2_name") else 1
+    payload["payment_status"] = (
+        "TRUE" if payment_sent else ((existing or {}).get("payment_status") or "FALSE")
+    )
+    payload["payment_confirmation_email_sent"] = bool(
+        payment_sent
+        or (existing or {}).get("payment_confirmation_email_sent", False)
+    )
+    payload["imported_at"] = (existing or {}).get("imported_at") or datetime.now(
+        timezone.utc
+    ).isoformat()
+    if not existing:
+        payload["id"] = str(uuid4())
+    if payment_sent:
+        payload["verified_at"] = datetime.now(timezone.utc).isoformat()
+    elif existing and existing.get("verified_at"):
+        payload["verified_at"] = existing["verified_at"]
+
+    if existing:
+        payments_supabase_request(
+            {"registration_id": f"eq.{registration_id}"},
+            method="PATCH",
+            payload=payload,
+            prefer="return=minimal",
+        )
+    else:
+        payments_supabase_request(
+            {},
+            method="POST",
+            payload=payload,
+            prefer="return=minimal",
+        )
+
+
+class DashboardHandler(BaseHTTPRequestHandler):
+    def send_json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        path = urlparse(self.path)
+        if path.path == "/":
+            try:
+                with Path(__file__).with_name("dashboard.html").open("rb") as page:
+                    body = page.read()
+            except OSError:
+                self.send_json(500, {"error": "Could not load dashboard.html."})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if path.path not in ("/api/registrations", "/api/payments"):
+            self.send_json(404, {"error": "Not found."})
+            return
+
+        try:
+            params = parse_qs(path.query)
+            offset = int(params.get("offset", ["0"])[0])
+        except ValueError:
+            self.send_json(400, {"error": "Offset must be a non-negative integer."})
+            return
+        if offset < 0 or offset > 100000:
+            self.send_json(400, {"error": "Offset must be between 0 and 100000."})
+            return
+
+        if path.path == "/api/registrations":
+            try:
+                rows = supabase_request(
+                    {
+                        "select": QUERY_FIELDS,
+                        "suggestions_query": ["not.is.null", "neq."],
+                        "order": "registration_id.desc",
+                        "limit": str(PAGE_SIZE),
+                        "offset": str(offset),
+                    }
+                )
+                for row in rows:
+                    row["team_size"] = 2 if row.get("m2_name") else 1
+                self.send_json(
+                    200,
+                    {
+                        "registrations": rows,
+                        "has_more": len(rows) == PAGE_SIZE,
+                        "next_offset": offset + len(rows),
+                    },
+                )
+            except (HTTPError, URLError, OSError) as error:
+                print(f"Supabase request failed with {type(error).__name__}.")
+                self.send_json(502, {"error": "Could not load registrations from Supabase."})
+            except (RuntimeError, json.JSONDecodeError) as error:
+                print(f"Configuration or Supabase response error: {error}")
+                self.send_json(500, {"error": str(error)})
+            return
+
+        try:
+            rows = supabase_request(
+                {
+                    "select": PAYMENT_LIST_FIELDS,
+                    "order": "registration_id.desc",
+                    "limit": str(PAGE_SIZE),
+                    "offset": str(offset),
+                }
+            )
+            registration_ids = [str(row["registration_id"]) for row in rows]
+            verified_rows = []
+            if registration_ids:
+                verified_rows = payments_supabase_request(
+                    {
+                        "select": (
+                            "registration_id,payment_status,payment_confirmation_email_sent"
+                        ),
+                        "registration_id": "in.(" + ",".join(registration_ids) + ")",
+                    }
+                )
+            verified_by_id = {
+                row["registration_id"]: row for row in verified_rows
+            }
+            for row in rows:
+                row["team_size"] = 2 if row.get("m2_name") else 1
+                verified = verified_by_id.get(row["registration_id"], {})
+                row["target_payment_status"] = verified.get("payment_status", "FALSE")
+                row["payment_confirmation_email_sent"] = bool(
+                    row.get("payment_confirmation_email_sent")
+                    or verified.get("payment_confirmation_email_sent", False)
+                )
+            self.send_json(
+                200,
+                {
+                    "registrations": rows,
+                    "has_more": len(rows) == PAGE_SIZE,
+                    "next_offset": offset + len(rows),
+                },
+            )
+        except HTTPError as error:
+            print(f"Payment dashboard request failed with HTTP {error.code}.")
+            self.send_json(
+                503,
+                {
+                    "error": (
+                        "The payment-sync schema is not ready. Apply "
+                        "payment_confirmation_schema.sql in the payments Supabase project."
+                    )
+                },
+            )
+        except (URLError, OSError) as error:
+            print(f"Payment dashboard request failed with {type(error).__name__}.")
+            self.send_json(502, {"error": "Could not load payment registrations."})
+        except (RuntimeError, json.JSONDecodeError) as error:
+            print(f"Payment dashboard configuration/response error: {error}")
+            self.send_json(500, {"error": str(error)})
+
+    def do_POST(self) -> None:
+        path = urlparse(self.path).path
+        if path not in ("/api/replies", "/api/payment-confirmations"):
+            self.send_json(404, {"error": "Not found."})
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_json(400, {"error": "Invalid Content-Length header."})
+            return
+        if length <= 0 or length > 16000:
+            self.send_json(400, {"error": "Request body must be under 16 KB."})
+            return
+
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            self.send_json(400, {"error": "Invalid JSON request body."})
+            return
+
+        if path == "/api/replies":
+            self.handle_reply(payload)
+        else:
+            self.handle_payment_confirmation(payload)
+
+    def handle_reply(self, payload: dict) -> None:
+        try:
+            registration_id = str(payload.get("registration_id", "")).strip()
+            recipient_email = str(payload.get("recipient_email", "")).strip()
+            reply = str(payload.get("reply", "")).strip()
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", registration_id):
+                self.send_json(400, {"error": "Invalid registration ID."})
+                return
+            if not reply or len(reply) > 5000:
+                self.send_json(400, {"error": "Reply must be between 1 and 5,000 characters."})
+                return
+
+            rows = supabase_request(
+                {
+                    "select": QUERY_FIELDS,
+                    "registration_id": f"eq.{registration_id}",
+                    "limit": "1",
+                }
+            )
+            if not rows:
+                self.send_json(404, {"error": "Registration not found."})
+                return
+            row = rows[0]
+            member = next(
+                (
+                    (row.get(f"m{number}_email"), row.get(f"m{number}_name"))
+                    for number in (1, 2)
+                    if str(row.get(f"m{number}_email") or "").casefold()
+                    == recipient_email.casefold()
+                    and recipient_email
+                ),
+                None,
+            )
+            if not member:
+                self.send_json(400, {"error": "Choose an email belonging to this registration."})
+                return
+            query = str(row.get("suggestions_query") or "").strip()
+            if not query:
+                self.send_json(400, {"error": "This registration has no query to reply to."})
+                return
+
+            send_reply(
+                recipient_email=recipient_email,
+                participant_name=str(member[1] or "Participant"),
+                query=query,
+                reply=reply,
+            )
+        except (HTTPError, URLError) as error:
+            print(f"Reply registration lookup failed with {type(error).__name__}.")
+            self.send_json(502, {"error": "Could not verify the registration with Supabase."})
+            return
+        except (RuntimeError, OSError, ValueError, smtplib.SMTPException) as error:
+            print(f"Reply email could not be sent: {type(error).__name__}.")
+            self.send_json(502, {"error": "Reply email could not be sent."})
+            return
+
+        try:
+            mark_registration_email_sent(registration_id, "query_email_sent")
+        except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
+            print(f"Reply email sent; original database flag update failed with {type(error).__name__}.")
+            self.send_json(
+                502,
+                {
+                    "error": (
+                        "Reply email was sent, but query_email_sent could not be updated "
+                        "in the original registrations database. Check it before retrying."
+                    )
+                },
+            )
+            return
+        self.send_json(200, {"message": "Reply email sent and query flag updated in the original database."})
+
+    def handle_payment_confirmation(self, payload: dict) -> None:
+        registration_id = str(payload.get("registration_id", "")).strip()
+        recipients = payload.get("recipients")
+        confirmation_message = str(payload.get("message", "")).strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", registration_id):
+            self.send_json(400, {"error": "Invalid registration ID."})
+            return
+        if (
+            not isinstance(recipients, list)
+            or not recipients
+            or len(recipients) > 2
+            or any(not isinstance(email, str) or not email.strip() for email in recipients)
+            or len({email.casefold() for email in recipients}) != len(recipients)
+        ):
+            self.send_json(400, {"error": "Choose one or both valid team-member email addresses."})
+            return
+        if not confirmation_message or len(confirmation_message) > 5000:
+            self.send_json(400, {"error": "Confirmation message must be between 1 and 5,000 characters."})
+            return
+
+        try:
+            rows = supabase_request(
+                {
+                    "select": COPY_FIELDS,
+                    "registration_id": f"eq.{registration_id}",
+                    "limit": "1",
+                }
+            )
+        except (HTTPError, URLError, OSError) as error:
+            print(f"Payment registration lookup failed with {type(error).__name__}.")
+            self.send_json(502, {"error": "Could not verify the registration with Supabase."})
+            return
+        if not rows:
+            self.send_json(404, {"error": "Registration not found."})
+            return
+
+        row = rows[0]
+        members = {
+            str(row.get(f"m{number}_email") or "").casefold(): (
+                str(row.get(f"m{number}_email") or ""),
+                str(row.get(f"m{number}_name") or "Participant"),
+            )
+            for number in (1, 2)
+            if row.get(f"m{number}_email")
+        }
+        selected = [members.get(email.casefold()) for email in recipients]
+        if any(member is None for member in selected):
+            self.send_json(400, {"error": "Recipients must belong to this registration."})
+            return
+
+        event_name = str(row.get("event_name") or "Innovatia 2026")
+        team_name = str(row.get("team_name") or "your team")
+        payment_amount = (
+            str(row["payment_amount"])
+            if row.get("payment_amount") is not None
+            else "Not specified"
+        )
+        try:
+            sync_verified_team(row)
+        except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
+            detail = (
+                f"HTTP {error.code}, database code {database_error_code(error)}"
+                if isinstance(error, HTTPError)
+                else type(error).__name__
+            )
+            print(f"Payment sync preflight failed: {detail}.")
+            self.send_json(
+                503,
+                {
+                    "error": (
+                        "Could not prepare the verified_teams record; no email was sent. "
+                        "Apply payment_confirmation_schema.sql and check second-project access."
+                    )
+                },
+            )
+            return
+
+        sent_recipients = []
+        for recipient_email, participant_name in selected:
+            try:
+                send_payment_confirmation(
+                    recipient_email=recipient_email,
+                    participant_name=participant_name,
+                    team_name=team_name,
+                    registration_id=registration_id,
+                    event_name=event_name,
+                    payment_amount=payment_amount,
+                    confirmation_message=confirmation_message,
+                )
+                sent_recipients.append(recipient_email)
+            except (RuntimeError, OSError, smtplib.SMTPException) as error:
+                print(f"Payment email failed with {type(error).__name__}.")
+                self.send_json(
+                    502,
+                    {
+                        "error": "Could not send to every selected recipient.",
+                        "sent_recipients": sent_recipients,
+                        "failed_recipient": recipient_email,
+                    },
+                )
+                return
+
+        try:
+            sync_verified_team(row, payment_sent=True)
+        except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
+            print(f"Payment emails sent; participant sync failed with {type(error).__name__}.")
+            self.send_json(
+                502,
+                {
+                    "error": (
+                        "Payment email was sent, but payment status and sent flags could "
+                        "not be updated. Check verified_teams before retrying."
+                    ),
+                    "email_sent": True,
+                    "sent_recipients": sent_recipients,
+                },
+            )
+            return
+        try:
+            mark_registration_email_sent(
+                registration_id, "payment_confirmation_email_sent"
+            )
+        except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
+            print(f"Payment emails sent; original database flag update failed with {type(error).__name__}.")
+            self.send_json(
+                502,
+                {
+                    "error": (
+                        "Payment emails were sent and verified_teams was updated, but "
+                        "payment_confirmation_email_sent could not be updated in the "
+                        "original database. Check both records before retrying."
+                    ),
+                    "email_sent": True,
+                    "sent_recipients": sent_recipients,
+                },
+            )
+            return
+        self.send_json(
+            200,
+            {
+                "message": "Confirmation sent; payment status and sent flags updated.",
+                "sent_recipients": sent_recipients,
+            },
+        )
+
+    def log_message(self, format: str, *args: object) -> None:
+        print(f"{self.address_string()} - {format % args}")
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8000"))
+    server = HTTPServer(("127.0.0.1", port), DashboardHandler)
+    print(f"IoTA reply dashboard: http://127.0.0.1:{port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping dashboard.")
+    finally:
+        server.server_close()

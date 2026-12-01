@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#101414" />
+  <title>Innovatia 2026 · Participant queries</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #101414;
+      --panel: #171d1c;
+      --panel-raised: #1d2523;
+      --line: #2b3532;
+      --text: #edf2eb;
+      --muted: #9ca9a2;
+      --teal: #8bd1bb;
+      --teal-dark: #19372f;
+      --gold: #d3b879;
+      --danger: #f0a095;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; color: var(--text); background: var(--bg); }
+    button, input, textarea, select { font: inherit; }
+    button { cursor: pointer; }
+    .shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
+    aside {
+      display: flex; flex-direction: column; padding: 28px 18px;
+      border-right: 1px solid var(--line); background: #131918;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; padding: 2px 9px 36px; }
+    .brand-mark {
+      display: grid; place-items: center; width: 40px; height: 40px; border-radius: 13px;
+      color: #10211b; background: var(--teal); font-weight: 850; letter-spacing: -.08em;
+    }
+    .brand-name { font-size: 15px; font-weight: 740; letter-spacing: .01em; }
+    .brand-sub { margin-top: 3px; color: var(--muted); font-size: 11px; }
+    .nav-label { padding: 0 11px 10px; color: #74817a; font-size: 10px; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; }
+    .nav-item { display: flex; align-items: center; gap: 11px; padding: 11px; border: 0; border-radius: 10px; color: var(--muted); background: transparent; font-size: 13px; font-weight: 650; text-align: left; }
+    .nav-item.active { color: var(--teal); background: var(--teal-dark); }
+    .nav-icon { display: grid; place-items: center; width: 20px; font-size: 17px; }
+    .side-footer { margin-top: auto; padding: 16px 10px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; line-height: 1.65; }
+    .connection { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; color: var(--text); font-size: 12px; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 12px #d3b87955; }
+    main { width: 100%; max-width: 1440px; margin: 0 auto; padding: 38px clamp(20px, 4vw, 58px) 56px; }
+    .topline { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .eyebrow { color: var(--teal); font-size: 10px; font-weight: 750; letter-spacing: .17em; text-transform: uppercase; }
+    h1 { margin: 9px 0 7px; font-size: clamp(26px, 3vw, 35px); letter-spacing: -.045em; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 13px; }
+    .refresh {
+      display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: 1px solid var(--line);
+      border-radius: 9px; color: var(--text); background: var(--panel); font-size: 12px; font-weight: 650;
+    }
+    .refresh:hover, .secondary:hover { border-color: #53645c; background: var(--panel-raised); }
+    .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; margin: 30px 0 27px; }
+    .stat { padding: 17px 19px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
+    .stat-label { color: var(--muted); font-size: 11px; }
+    .stat-value { margin-top: 7px; font-size: 23px; font-weight: 730; letter-spacing: -.03em; }
+    .stat-value.accent { color: var(--teal); }
+    .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 13px; }
+    .section-title { margin: 0; font-size: 16px; font-weight: 700; }
+    .toolbar-controls { display: flex; align-items: center; gap: 9px; width: min(440px, 62%); }
+    .status-filter { flex: 0 0 auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; outline: none; color: var(--text); background: var(--panel); font-size: 12px; }
+    .search-wrap { position: relative; flex: 1; min-width: 0; }
+    .search-icon { position: absolute; top: 10px; left: 12px; color: var(--muted); font-size: 14px; }
+    .search { width: 100%; padding: 10px 12px 10px 34px; border: 1px solid var(--line); border-radius: 9px; outline: none; color: var(--text); background: var(--panel); font-size: 12px; }
+    .search:focus, textarea:focus, select:focus { border-color: var(--teal); outline: 2px solid #8bd1bb25; }
+    .list { display: grid; gap: 11px; }
+    .card { padding: 18px 20px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); transition: border-color .16s, transform .16s; }
+    .card:hover { border-color: #485851; transform: translateY(-1px); }
+    .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+    .person { display: flex; align-items: center; gap: 11px; min-width: 0; }
+    .avatar { display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; border: 1px solid #536e61; border-radius: 12px; color: var(--teal); background: #20342c; font-size: 13px; font-weight: 700; }
+    .person-name { overflow: hidden; font-size: 14px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+    .person-meta { margin-top: 4px; color: var(--muted); font-size: 11px; }
+    .badge { flex: 0 0 auto; padding: 5px 8px; border: 1px solid #594d30; border-radius: 99px; color: var(--gold); background: #342d1e; font-size: 10px; font-weight: 650; }
+    .badge.paid { border-color: #345848; color: var(--teal); background: #1b3028; }
+    .query { margin: 16px 0 15px; padding: 13px 15px; border-left: 2px solid var(--teal); border-radius: 0 8px 8px 0; color: #cbd4ce; background: #1b2220; font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .card-foot { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+    .team-info { color: var(--muted); font-size: 11px; }
+    .reply-btn { padding: 9px 14px; border: 0; border-radius: 8px; color: #10211b; background: var(--teal); font-size: 11px; font-weight: 750; }
+    .reply-btn:hover { background: #a4e1ce; }
+    .empty, .state { padding: 44px 20px; border: 1px dashed var(--line); border-radius: 13px; color: var(--muted); text-align: center; font-size: 13px; line-height: 1.65; }
+    .state.error { border-color: #714a45; color: var(--danger); }
+    .more-row { display: flex; justify-content: center; padding-top: 15px; }
+    .secondary { padding: 10px 15px; border: 1px solid var(--line); border-radius: 9px; color: var(--text); background: var(--panel); font-size: 12px; }
+    .modal-backdrop { position: fixed; inset: 0; z-index: 4; display: grid; place-items: center; padding: 18px; background: #060908c9; }
+    .modal { width: min(610px, 100%); max-height: min(90vh, 850px); overflow-y: auto; border: 1px solid #3a4741; border-radius: 15px; background: #171d1c; box-shadow: 0 22px 90px #0009; }
+    .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 21px 23px; border-bottom: 1px solid var(--line); }
+    .modal-title { margin: 0; font-size: 18px; letter-spacing: -.02em; }
+    .modal-sub { margin-top: 6px; color: var(--muted); font-size: 12px; }
+    .close { width: 31px; height: 31px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: transparent; font-size: 18px; }
+    .modal-body { padding: 21px 23px 24px; }
+    .field { display: grid; gap: 8px; margin-bottom: 17px; }
+    .field label { color: #c9d2cc; font-size: 11px; font-weight: 700; }
+    .field select, .field textarea { width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 9px; outline: none; color: var(--text); background: #111615; font-size: 13px; }
+    .field textarea { min-height: 152px; resize: vertical; line-height: 1.6; }
+    .original-query { padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; color: #bac5be; background: #111615; font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 9px; padding-top: 4px; }
+    .send-btn { min-width: 120px; padding: 10px 15px; border: 0; border-radius: 8px; color: #10211b; background: var(--teal); font-size: 12px; font-weight: 750; }
+    .send-btn:disabled { cursor: wait; opacity: .65; }
+    .notice { margin: 0 0 16px; padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.5; }
+    .notice.success { color: var(--teal); background: #1b3028; }
+    .notice.error { color: var(--danger); background: #382321; }
+    .recipient-options { display: grid; gap: 9px; }
+    .recipient-option { display: flex; align-items: center; gap: 9px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; color: #c9d2cc; background: #111615; font-size: 12px; }
+    .recipient-option input { accent-color: var(--teal); }
+    .payment-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 14px 0; color: var(--muted); font-size: 11px; }
+    .flag { display: inline-flex; align-items: center; gap: 5px; }
+    .flag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #77827c; }
+    .flag.sent { color: var(--teal); }
+    .flag.sent::before { background: var(--teal); }
+    [hidden] { display: none !important; }
+    @media (max-width: 760px) {
+      .shell { grid-template-columns: 1fr; }
+      aside { padding: 12px 17px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .brand { padding: 0; }
+      .nav-label, .side-footer { display: none; }
+      .nav-item { display: flex; width: fit-content; margin-top: 9px; }
+      main { padding: 27px 17px 40px; }
+      .stats { gap: 8px; margin: 23px 0; }
+      .stat { padding: 13px; }
+      .stat-value { font-size: 19px; }
+    }
+    @media (max-width: 470px) {
+      .topline { align-items: flex-start; }
+      .refresh { padding: 9px 10px; }
+      .stats { grid-template-columns: 1fr 1fr; }
+      .stats .stat:last-child { display: none; }
+      .toolbar { align-items: flex-start; flex-direction: column; }
+      .toolbar-controls { width: 100%; }
+      .card { padding: 15px; }
+      .card-head { gap: 8px; }
+      .badge { font-size: 9px; }
+      .modal-head, .modal-body { padding-right: 17px; padding-left: 17px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside>
+      <div class="brand">
+        <div class="brand-mark">Io</div>
+        <div><div class="brand-name">IoTA · Innovatia</div><div class="brand-sub">Participant support desk</div></div>
+      </div>
+      <div class="nav-label">Workspace</div>
+      <button class="nav-item active" id="queriesTab" type="button" aria-current="page"><span class="nav-icon">⌑</span> Participant queries</button>
+      <button class="nav-item" id="paymentsTab" type="button"><span class="nav-icon">$</span> Payment confirmations</button>
+      <div class="side-footer">
+        <div class="connection"><span class="dot"></span> Local dashboard</div>
+        Supabase registration data stays behind the local Python API.
+      </div>
+    </aside>
+
+    <main>
+      <div class="topline">
+        <div>
+          <div class="eyebrow">Innovatia · 2026</div>
+          <h1 id="pageTitle">Participant queries</h1>
+          <p class="subtitle" id="pageSubtitle">Review a question, choose a recipient, and send a clear reply.</p>
+        </div>
+        <button class="refresh" id="refreshButton" type="button"><span>↻</span> Refresh</button>
+      </div>
+
+      <section class="stats" aria-label="Dashboard summary">
+        <div class="stat"><div class="stat-label" id="firstStatLabel">Queries loaded</div><div class="stat-value accent" id="queryCount">—</div></div>
+        <div class="stat"><div class="stat-label" id="secondStatLabel">Paid query registrations</div><div class="stat-value" id="paidCount">—</div></div>
+        <div class="stat"><div class="stat-label">Current view</div><div class="stat-value" id="currentViewLabel">Inbox</div></div>
+      </section>
+
+      <div class="toolbar">
+        <h2 class="section-title" id="listTitle">Questions from participants</h2>
+        <div class="toolbar-controls">
+          <select class="status-filter" id="statusFilter" aria-label="Filter by status">
+            <option value="all">All</option>
+            <option value="pending">Pending replies only</option>
+          </select>
+          <label class="search-wrap"><span class="search-icon">⌕</span><input class="search" id="searchInput" type="search" placeholder="Search name, email, or question" /></label>
+        </div>
+      </div>
+      <div class="list" id="queryList" aria-live="polite">
+        <div class="state">Connecting to Supabase…</div>
+      </div>
+      <div class="more-row" id="moreRow" hidden><button class="secondary" id="loadMoreButton" type="button">Load more queries</button></div>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="paymentModal" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="paymentModalTitle">
+      <div class="modal-head">
+        <div><h2 class="modal-title" id="paymentModalTitle">Payment confirmation</h2><div class="modal-sub" id="paymentModalRegistration"></div></div>
+        <button class="close" id="closePaymentModal" type="button" aria-label="Close">×</button>
+      </div>
+      <form class="modal-body" id="paymentForm">
+        <div id="paymentFormNotice" hidden></div>
+        <div class="field"><label>Send separate copies to</label><div class="recipient-options" id="paymentRecipients"></div></div>
+        <div class="field"><label for="paymentMessage">Confirmation message</label><textarea id="paymentMessage" maxlength="5000" required></textarea></div>
+        <div class="field"><label>Included in the email</label><div class="original-query" id="paymentSummary"></div></div>
+        <div class="modal-actions">
+          <button class="secondary" id="cancelPayment" type="button">Cancel</button>
+          <button class="send-btn" id="sendPaymentButton" type="submit">Send confirmation</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="replyModal" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-head">
+        <div><h2 class="modal-title" id="modalTitle">Reply to participant</h2><div class="modal-sub" id="modalRegistration"></div></div>
+        <button class="close" id="closeModal" type="button" aria-label="Close">×</button>
+      </div>
+      <form class="modal-body" id="replyForm">
+        <div id="formNotice" hidden></div>
+        <div class="field"><label for="recipient">Send to</label><select id="recipient" required></select></div>
+        <div class="field"><label>Participant’s question</label><div class="original-query" id="originalQuery"></div></div>
+        <div class="field"><label for="replyText">Your clarification</label><textarea id="replyText" maxlength="5000" required placeholder="Write a clear, helpful answer…"></textarea></div>
+        <div class="modal-actions">
+          <button class="secondary" id="cancelReply" type="button">Cancel</button>
+          <button class="send-btn" id="sendButton" type="submit">Send reply</button>
+        </div>
+      </form>
+    </section>
+  </div>
+  <script>
+    const registrations = [];
+    const paymentRegistrations = [];
+    let activeRegistration = null;
+    let activePayment = null;
+    let currentView = "queries";
+    let queryOffset = 0;
+    let queryHasMore = false;
+    let paymentOffset = 0;
+    let paymentHasMore = false;
+    const list = document.getElementById("queryList");
+
+    function element(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    function memberLabel(row, index) {
+      const name = row[`m${index}_name`] || `Member ${index}`;
+      const email = row[`m${index}_email`];
+      return email ? `${name} · ${email}` : null;
+    }
+
+    function updateSummary() {
+      if (currentView === "queries") {
+        document.getElementById("firstStatLabel").textContent = "Queries loaded";
+        document.getElementById("secondStatLabel").textContent = "Paid query registrations";
+        document.getElementById("currentViewLabel").textContent = "Inbox";
+        document.getElementById("queryCount").textContent = registrations.length;
+        document.getElementById("paidCount").textContent = registrations.filter(
+          row => String(row.payment_status || "").toLowerCase() === "paid"
+        ).length;
+      } else {
+        document.getElementById("firstStatLabel").textContent = "Registrations loaded";
+        document.getElementById("secondStatLabel").textContent = "Confirmations sent";
+        document.getElementById("currentViewLabel").textContent = "Payments";
+        document.getElementById("queryCount").textContent = paymentRegistrations.length;
+        document.getElementById("paidCount").textContent = paymentRegistrations.filter(
+          row => row.payment_confirmation_email_sent
+        ).length;
+      }
+    }
+
+    function renderQueryRows() {
+      const term = document.getElementById("searchInput").value.trim().toLowerCase();
+      const pendingOnly = document.getElementById("statusFilter").value === "pending";
+      const filtered = registrations.filter(row => [
+        row.m1_name, row.m1_email, row.m2_name, row.m2_email,
+        row.registration_id, row.suggestions_query
+      ].filter(Boolean).join(" ").toLowerCase().includes(term)
+        && (!pendingOnly || !row.query_email_sent));
+      list.replaceChildren();
+      if (!filtered.length) {
+        list.append(element("div", "empty", registrations.length
+          ? pendingOnly
+            ? (term ? "No pending queries match your search." : "No pending queries.")
+            : "No questions match your search."
+          : "No participant questions found. Check the suggestions_query column and Supabase access."));
+      }
+
+      filtered.forEach(row => {
+        const card = element("article", "card");
+        const head = element("div", "card-head");
+        const person = element("div", "person");
+        const name = row.m1_name || "Participant";
+        const avatar = element("div", "avatar", name.trim().slice(0, 2).toUpperCase());
+        const details = element("div");
+        details.append(element("div", "person-name", name));
+        details.append(element("div", "person-meta", row.m1_email || `Registration ${row.registration_id}`));
+        person.append(avatar, details);
+        const payment = String(row.payment_status || "Payment status unknown");
+        head.append(person, element("span", `badge${payment.toLowerCase() === "paid" ? " paid" : ""}`, payment));
+        const query = element("div", "query", row.suggestions_query || "No query text");
+        const foot = element("div", "card-foot");
+        foot.append(element("div", "team-info", `${row.team_size}-member team · ID ${row.registration_id}`));
+        foot.append(element(
+          "span",
+          `badge${row.query_email_sent ? " paid" : ""}`,
+          row.query_email_sent ? "Answered" : "Pending"
+        ));
+        const button = element("button", "reply-btn", "Compose reply →");
+        button.type = "button";
+        button.addEventListener("click", () => openReply(row));
+        foot.append(button);
+        card.append(head, query, foot);
+        list.append(card);
+      });
+      document.getElementById("moreRow").hidden = !queryHasMore;
+    }
+
+    function renderPaymentRows() {
+      const term = document.getElementById("searchInput").value.trim().toLowerCase();
+      const pendingOnly = document.getElementById("statusFilter").value === "pending";
+      const filtered = paymentRegistrations.filter(row => [
+        row.team_name, row.m1_name, row.m1_email, row.m2_name, row.m2_email,
+        row.registration_id, row.payment_status
+      ].filter(Boolean).join(" ").toLowerCase().includes(term)
+        && (!pendingOnly || !row.payment_confirmation_email_sent));
+      list.replaceChildren();
+      if (!filtered.length) {
+        list.append(element("div", "empty", paymentRegistrations.length
+          ? pendingOnly
+            ? (term ? "No pending payment confirmations match your search." : "No pending payment confirmations.")
+            : "No registrations match your search."
+          : "No registrations found."));
+      }
+
+      filtered.forEach(row => {
+        const card = element("article", "card");
+        const head = element("div", "card-head");
+        const person = element("div", "person");
+        const name = row.team_name || row.m1_name || "Registered team";
+        const details = element("div");
+        details.append(element("div", "person-name", name));
+        details.append(element("div", "person-meta", `${row.m1_name || "Team leader"} · ${row.registration_id}`));
+        person.append(element("div", "avatar", name.trim().slice(0, 2).toUpperCase()), details);
+        const targetStatus = String(row.target_payment_status || "FALSE");
+        head.append(person, element("span", `badge${targetStatus.toUpperCase() === "TRUE" ? " paid" : ""}`, targetStatus));
+
+        const summary = element(
+          "div",
+          "query",
+          `${row.event_name || "Innovatia 2026"} · Payment amount: ${row.payment_amount ?? "Not specified"}`
+        );
+        const flags = element("div", "payment-meta");
+        flags.append(element("span", `flag${row.query_email_sent ? " sent" : ""}`, `Query reply ${row.query_email_sent ? "sent" : "not sent"}`));
+        flags.append(element("span", `flag${row.payment_confirmation_email_sent ? " sent" : ""}`, `Payment email ${row.payment_confirmation_email_sent ? "sent" : "not sent"}`));
+        const foot = element("div", "card-foot");
+        foot.append(element("div", "team-info", `${row.team_size}-member team · Source status: ${row.payment_status || "unknown"}`));
+        const button = element("button", "reply-btn", row.payment_confirmation_email_sent ? "Generate / resend →" : "Generate confirmation →");
+        button.type = "button";
+        button.addEventListener("click", () => openPayment(row));
+        foot.append(button);
+        card.append(head, summary, flags, foot);
+        list.append(card);
+      });
+      document.getElementById("moreRow").hidden = !paymentHasMore;
+    }
+
+    function render() {
+      updateSummary();
+      if (currentView === "queries") renderQueryRows();
+      else renderPaymentRows();
+    }
+
+    async function loadRows(reset) {
+      const refreshButton = document.getElementById("refreshButton");
+      const moreButton = document.getElementById("loadMoreButton");
+      refreshButton.disabled = true;
+      moreButton.disabled = true;
+      if (reset) {
+        registrations.splice(0, registrations.length);
+        queryOffset = 0;
+        queryHasMore = false;
+        list.replaceChildren(element("div", "state", "Loading participant questions…"));
+      }
+      try {
+        const response = await fetch(`/api/registrations?offset=${queryOffset}`, { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not load registrations.");
+        registrations.push(...data.registrations);
+        queryOffset = data.next_offset;
+        queryHasMore = data.has_more;
+        render();
+      } catch (error) {
+        if (reset || !registrations.length) {
+          list.replaceChildren(element("div", "state error", `${error.message} Check the Python server configuration.`));
+        } else {
+          window.alert(error.message);
+        }
+      } finally {
+        refreshButton.disabled = false;
+        moreButton.disabled = false;
+      }
+    }
+
+    async function loadPayments(reset) {
+      const refreshButton = document.getElementById("refreshButton");
+      const moreButton = document.getElementById("loadMoreButton");
+      refreshButton.disabled = true;
+      moreButton.disabled = true;
+      if (reset) {
+        paymentRegistrations.splice(0, paymentRegistrations.length);
+        paymentOffset = 0;
+        paymentHasMore = false;
+        list.replaceChildren(element("div", "state", "Loading payment registrations…"));
+      }
+      try {
+        const response = await fetch(`/api/payments?offset=${paymentOffset}`, { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not load payment registrations.");
+        paymentRegistrations.push(...data.registrations);
+        paymentOffset = data.next_offset;
+        paymentHasMore = data.has_more;
+        render();
+      } catch (error) {
+        if (reset || !paymentRegistrations.length) {
+          list.replaceChildren(element("div", "state error", error.message));
+        } else {
+          window.alert(error.message);
+        }
+      } finally {
+        refreshButton.disabled = false;
+        moreButton.disabled = false;
+      }
+    }
+
+    function openReply(row) {
+      activeRegistration = row;
+      document.getElementById("modalTitle").textContent = `Reply to ${row.m1_name || "participant"}`;
+      document.getElementById("modalRegistration").textContent = `Registration ${row.registration_id}`;
+      document.getElementById("originalQuery").textContent = row.suggestions_query || "";
+      const recipient = document.getElementById("recipient");
+      recipient.replaceChildren();
+      [1, 2].forEach(index => {
+        const label = memberLabel(row, index);
+        if (!label) return;
+        const option = document.createElement("option");
+        option.value = row[`m${index}_email`];
+        option.textContent = label;
+        recipient.append(option);
+      });
+      document.getElementById("replyText").value = "";
+      document.getElementById("formNotice").hidden = true;
+      document.getElementById("replyModal").hidden = false;
+      document.getElementById("replyText").focus();
+    }
+
+    function openPayment(row) {
+      activePayment = row;
+      document.getElementById("paymentModalRegistration").textContent =
+        `${row.team_name || "Team"} · ${row.event_name || "Innovatia 2026"} · Registration ${row.registration_id}`;
+      const recipients = document.getElementById("paymentRecipients");
+      recipients.replaceChildren();
+      const seenEmails = new Set();
+      [1, 2].forEach(index => {
+        const email = row[`m${index}_email`];
+        if (!email || seenEmails.has(email.toLowerCase())) return;
+        seenEmails.add(email.toLowerCase());
+        const label = element("label", "recipient-option");
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.name = "paymentRecipient";
+        checkbox.value = email;
+        checkbox.checked = true;
+        label.append(checkbox, document.createTextNode(memberLabel(row, index)));
+        recipients.append(label);
+      });
+      const amount = row.payment_amount == null ? "Not specified" : row.payment_amount;
+      document.getElementById("paymentMessage").value =
+        `This is to confirm that we have received and verified the payment for your team’s registration.`;
+      document.getElementById("paymentSummary").textContent =
+        `Team: ${row.team_name || "Not specified"} · Event: ${row.event_name || "Innovatia 2026"} · Registration ID: ${row.registration_id} · Payment amount: ${amount}`;
+      document.getElementById("paymentFormNotice").hidden = true;
+      document.getElementById("paymentModal").hidden = false;
+      document.getElementById("paymentMessage").focus();
+    }
+
+    function closeReply() {
+      document.getElementById("replyModal").hidden = true;
+      activeRegistration = null;
+    }
+
+    function closePayment() {
+      document.getElementById("paymentModal").hidden = true;
+      activePayment = null;
+    }
+
+    function setView(view) {
+      currentView = view;
+      const queries = view === "queries";
+      document.querySelector('#statusFilter option[value="pending"]').textContent =
+        queries ? "Pending replies only" : "Pending confirmations only";
+      document.getElementById("statusFilter").setAttribute(
+        "aria-label",
+        queries ? "Filter by reply status" : "Filter by payment confirmation status"
+      );
+      document.getElementById("queriesTab").classList.toggle("active", queries);
+      document.getElementById("paymentsTab").classList.toggle("active", !queries);
+      document.getElementById("queriesTab").setAttribute("aria-current", queries ? "page" : "false");
+      document.getElementById("paymentsTab").setAttribute("aria-current", queries ? "false" : "page");
+      document.getElementById("pageTitle").textContent = queries ? "Participant queries" : "Payment confirmations";
+      document.getElementById("pageSubtitle").textContent = queries
+        ? "Review a question, choose a recipient, and send a clear reply."
+        : "Generate a payment confirmation and update the verified-team record.";
+      document.getElementById("listTitle").textContent = queries ? "Questions from participants" : "Registered teams";
+      document.getElementById("searchInput").placeholder = queries
+        ? "Search name, email, or question"
+        : "Search team, name, or registration ID";
+      document.getElementById("searchInput").value = "";
+      if (queries) loadRows(true);
+      else loadPayments(true);
+    }
+
+    document.getElementById("searchInput").addEventListener("input", render);
+    document.getElementById("statusFilter").addEventListener("change", render);
+    document.getElementById("refreshButton").addEventListener("click", () => {
+      if (currentView === "queries") loadRows(true);
+      else loadPayments(true);
+    });
+    document.getElementById("loadMoreButton").addEventListener("click", () => {
+      if (currentView === "queries") loadRows(false);
+      else loadPayments(false);
+    });
+    document.getElementById("queriesTab").addEventListener("click", () => setView("queries"));
+    document.getElementById("paymentsTab").addEventListener("click", () => setView("payments"));
+    document.getElementById("closeModal").addEventListener("click", closeReply);
+    document.getElementById("cancelReply").addEventListener("click", closeReply);
+    document.getElementById("replyModal").addEventListener("click", event => {
+      if (event.target === event.currentTarget) closeReply();
+    });
+    document.getElementById("replyForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!activeRegistration) return;
+      const button = document.getElementById("sendButton");
+      const notice = document.getElementById("formNotice");
+      button.disabled = true;
+      button.textContent = "Sending…";
+      notice.hidden = true;
+      try {
+        const response = await fetch("/api/replies", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            registration_id: activeRegistration.registration_id,
+            recipient_email: document.getElementById("recipient").value,
+            reply: document.getElementById("replyText").value
+          })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Reply could not be sent.");
+        notice.className = "notice success";
+        notice.textContent = data.message;
+        notice.hidden = false;
+        activeRegistration.query_email_sent = true;
+        render();
+        document.getElementById("replyText").value = "";
+      } catch (error) {
+        notice.className = "notice error";
+        notice.textContent = error.message;
+        notice.hidden = false;
+      } finally {
+        button.disabled = false;
+        button.textContent = "Send reply";
+      }
+    });
+    document.getElementById("closePaymentModal").addEventListener("click", closePayment);
+    document.getElementById("cancelPayment").addEventListener("click", closePayment);
+    document.getElementById("paymentModal").addEventListener("click", event => {
+      if (event.target === event.currentTarget) closePayment();
+    });
+    document.getElementById("paymentForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!activePayment) return;
+      const button = document.getElementById("sendPaymentButton");
+      const notice = document.getElementById("paymentFormNotice");
+      const recipients = Array.from(
+        document.querySelectorAll('input[name="paymentRecipient"]:checked')
+      ).map(input => input.value);
+      if (!recipients.length) {
+        notice.className = "notice error";
+        notice.textContent = "Select at least one recipient.";
+        notice.hidden = false;
+        return;
+      }
+      button.disabled = true;
+      button.textContent = "Sending…";
+      notice.hidden = true;
+      try {
+        const response = await fetch("/api/payment-confirmations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            registration_id: activePayment.registration_id,
+            recipients,
+            message: document.getElementById("paymentMessage").value
+          })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          if (Array.isArray(data.sent_recipients)) {
+            document.querySelectorAll('input[name="paymentRecipient"]').forEach(input => {
+              if (data.sent_recipients.includes(input.value)) input.checked = false;
+            });
+          }
+          notice.className = "notice error";
+          notice.textContent = data.error || "Payment confirmation could not be completed.";
+          notice.hidden = false;
+          if (data.email_sent) {
+            document.querySelectorAll('input[name="paymentRecipient"]').forEach(input => {
+              input.checked = false;
+            });
+            notice.textContent += " Email delivery completed; do not resend before checking the target record.";
+          }
+          return;
+        }
+        activePayment.payment_confirmation_email_sent = true;
+        activePayment.target_payment_status = "TRUE";
+        render();
+        notice.className = "notice success";
+        notice.textContent = data.message;
+        notice.hidden = false;
+      } catch (error) {
+        notice.className = "notice error";
+        notice.textContent = error.message;
+        notice.hidden = false;
+      } finally {
+        button.disabled = false;
+        button.textContent = "Send confirmation";
+      }
+    });
+
+    loadRows(true);
+  </script>
+</body>
+</html>

@@ -1,0 +1,60 @@
+# IoTA participant query dashboard
+
+A local dashboard for viewing non-empty `suggestions_query` values in
+`public.innovatia_2026_registrations` and sending a reply to either team member.
+It also generates payment confirmations for both team members and mirrors
+registration details to `verified_teams` in a second Supabase project.
+
+## Configure
+
+Put these values in a local `.env` file beside `app.py`:
+
+- `SUPABASE_URL`: project URL, such as `https://your-project.supabase.co`
+- `SUPABASE_KEY`: a key with read access to the registrations table. Prefer an
+  anon/publishable key with SELECT and UPDATE permission for the two email-status
+  columns. Keep all keys server-side; never put a service-role key in the HTML or
+  expose this local server publicly.
+- `PAYMENTS_SUPABASE_URL` and `PAYMENTS_SUPABASE_KEY`: the second project URL
+  and a server-only key with read/write access to `public.verified_teams`
+- `SMTP_HOST`: defaults to `smtp.zoho.in`
+- `SMTP_PORT`: defaults to `465`
+- `SENDER_EMAIL` and `SMTP_PASSWORD`: Zoho SMTP account credentials
+- `PORT`: optional; defaults to `8000`
+
+The app reads `.env` at startup; already-set process environment variables take
+precedence. `.env.example` contains placeholders only. Keep real credentials in
+`.env`, which is excluded from source control.
+
+Start the dashboard:
+
+```powershell
+python app.py
+```
+
+Open `http://127.0.0.1:8000`. The API binds to localhost only. Ensure Supabase
+RLS permits the selected keys to access the required columns. Before sending
+payment confirmations, run
+[`payment_confirmation_schema.sql`](./payment_confirmation_schema.sql) in the
+second project's Supabase SQL Editor. It extends `verified_teams` with the
+registration fields and a Boolean `payment_confirmation_email_sent` flag, and
+adds a unique registration ID index to prevent duplicate mirror rows. It also
+preserves the existing `VERIFIED`/`CANCELLED` payment statuses while allowing
+the dashboard's `FALSE`/`TRUE` states.
+
+The payment confirmation page sends separate emails to selected team-member
+addresses. After all selected emails succeed, it sets target `payment_status`
+to the text value `TRUE`, sets `verified_at`, and marks
+`payment_confirmation_email_sent` in both databases. A successful query reply
+sets `query_email_sent` only on the original registration row; query replies do
+not access the second project. The original registrations table must have
+`query_email_sent` and `payment_confirmation_email_sent` Boolean columns.
+Registration syncing excludes
+`suggestions_query`, the source `payment_status`, the source numeric `id`,
+`payment_screenshot_url`, `transaction_id`, and `upi_ref_id`; the target table
+uses its own UUID `id` and payment status.
+
+No third-party Python packages are required.
+
+The standalone `send)mail.py` sender also reads its SMTP credentials from the
+environment. It additionally expects `RECIPIENT_EMAIL`, `QUERY_TEXT`, and
+`REPLY_TEXT`; `PARTICIPANT_NAME` and `EVENT_NAME` are optional.
