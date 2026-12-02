@@ -19,6 +19,8 @@ Put these values in a local `.env` file beside `app.py`:
 - `SMTP_HOST`: defaults to `smtp.zoho.in`
 - `SMTP_PORT`: defaults to `465`
 - `SENDER_EMAIL` and `SMTP_PASSWORD`: Zoho SMTP account credentials
+- `HOST`: optional; defaults to `127.0.0.1`. Set to `0.0.0.0` when deploying
+  to Render so the service is reachable on its network interface.
 - `PORT`: optional; defaults to `8000`
 
 The app reads `.env` at startup; already-set process environment variables take
@@ -54,6 +56,11 @@ Registration syncing excludes
 uses its own UUID `id` and payment status.
 
 No third-party Python packages are required.
+
+For Render, use `python app.py` as the start command and set `HOST` to
+`0.0.0.0`; Render supplies the `PORT` environment variable. This dashboard has
+no application-level authentication. Do not expose it publicly until access
+protection is in place.
 
 The standalone `send)mail.py` sender also reads its SMTP credentials from the
 environment. It additionally expects `RECIPIENT_EMAIL`, `QUERY_TEXT`, and
