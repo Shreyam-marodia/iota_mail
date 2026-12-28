@@ -213,7 +213,7 @@
       </div>
       <form class="modal-body" id="replyForm">
         <div id="formNotice" hidden></div>
-        <div class="field"><label for="recipient">Send to</label><select id="recipient" required></select></div>
+        <div class="field"><label>Send separate copies to</label><div class="recipient-options" id="recipient"></div></div>
         <div class="field"><label>Participant’s question</label><div class="original-query" id="originalQuery"></div></div>
         <div class="field"><label for="replyText">Your clarification</label><textarea id="replyText" maxlength="5000" required placeholder="Write a clear, helpful answer…"></textarea></div>
         <div class="modal-actions">
@@ -444,12 +444,16 @@
       const recipient = document.getElementById("recipient");
       recipient.replaceChildren();
       [1, 2].forEach(index => {
-        const label = memberLabel(row, index);
-        if (!label) return;
-        const option = document.createElement("option");
-        option.value = row[`m${index}_email`];
-        option.textContent = label;
-        recipient.append(option);
+        const email = row[`m${index}_email`];
+        if (!email) return;
+        const label = element("label", "recipient-option");
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.name = "queryRecipient";
+        checkbox.value = email;
+        checkbox.checked = true;
+        label.append(checkbox, document.createTextNode(memberLabel(row, index)));
+        recipient.append(label);
       });
       document.getElementById("replyText").value = "";
       document.getElementById("formNotice").hidden = true;
@@ -549,12 +553,21 @@
       button.textContent = "Sending…";
       notice.hidden = true;
       try {
+        const recipients = Array.from(
+          document.querySelectorAll('input[name="queryRecipient"]:checked')
+        ).map(input => input.value);
+        if (!recipients.length) {
+          notice.className = "notice error";
+          notice.textContent = "Select at least one recipient.";
+          notice.hidden = false;
+          return;
+        }
         const response = await fetch("/api/replies", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             registration_id: activeRegistration.registration_id,
-            recipient_email: document.getElementById("recipient").value,
+            recipients,
             reply: document.getElementById("replyText").value
           })
         });

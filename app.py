@@ -382,10 +382,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def handle_reply(self, payload: dict) -> None:
         try:
             registration_id = str(payload.get("registration_id", "")).strip()
-            recipient_email = str(payload.get("recipient_email", "")).strip()
+            recipients = payload.get("recipients")
+            if recipients is None:
+                recipient_email = str(payload.get("recipient_email", "")).strip()
+                recipients = [recipient_email] if recipient_email else []
             reply = str(payload.get("reply", "")).strip()
             if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", registration_id):
                 self.send_json(400, {"error": "Invalid registration ID."})
+                return
+            if (
+                not isinstance(recipients, list)
+                or not recipients
+                or len(recipients) > 2
+                or any(not isinstance(email, str) or not email.strip() for email in recipients)
+                or len({email.casefold() for email in recipients}) != len(recipients)
+            ):
+                self.send_json(400, {"error": "Choose one or both valid team-member email addresses."})
                 return
             if not reply or len(reply) > 5000:
                 self.send_json(400, {"error": "Reply must be between 1 and 5,000 characters."})
@@ -402,30 +414,32 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_json(404, {"error": "Registration not found."})
                 return
             row = rows[0]
-            member = next(
-                (
-                    (row.get(f"m{number}_email"), row.get(f"m{number}_name"))
-                    for number in (1, 2)
-                    if str(row.get(f"m{number}_email") or "").casefold()
-                    == recipient_email.casefold()
-                    and recipient_email
-                ),
-                None,
-            )
-            if not member:
-                self.send_json(400, {"error": "Choose an email belonging to this registration."})
+            members = {
+                str(row.get(f"m{number}_email") or "").casefold(): (
+                    str(row.get(f"m{number}_email") or ""),
+                    str(row.get(f"m{number}_name") or "Participant"),
+                )
+                for number in (1, 2)
+                if row.get(f"m{number}_email")
+            }
+            selected = [members.get(email.casefold()) for email in recipients]
+            if any(member is None for member in selected):
+                self.send_json(400, {"error": "Recipients must belong to this registration."})
                 return
             query = str(row.get("suggestions_query") or "").strip()
             if not query:
                 self.send_json(400, {"error": "This registration has no query to reply to."})
                 return
 
-            send_reply(
-                recipient_email=recipient_email,
-                participant_name=str(member[1] or "Participant"),
-                query=query,
-                reply=reply,
-            )
+            sent_recipients = []
+            for recipient_email, participant_name in selected:
+                send_reply(
+                    recipient_email=recipient_email,
+                    participant_name=participant_name,
+                    query=query,
+                    reply=reply,
+                )
+                sent_recipients.append(recipient_email)
         except (HTTPError, URLError) as error:
             print(f"Reply registration lookup failed with {type(error).__name__}.")
             self.send_json(502, {"error": "Could not verify the registration with Supabase."})
@@ -449,7 +463,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 },
             )
             return
-        self.send_json(200, {"message": "Reply email sent and query flag updated in the original database."})
+        self.send_json(
+            200,
+            {
+                "message": "Reply email sent and query flag updated in the original database.",
+                "sent_recipients": sent_recipients,
+            },
+        )
 
     def handle_payment_confirmation(self, payload: dict) -> None:
         registration_id = str(payload.get("registration_id", "")).strip()
