@@ -14,6 +14,7 @@ from mail_sender import send_payment_confirmation, send_reply
 
 
 TABLE = "innovatia_2026_registrations"
+OLD_PAYMENTS_TABLE = "verified_teams"
 PAYMENTS_TABLE = "verified_teams_9jan"
 PAGE_SIZE = 50
 QUERY_FIELDS = (
@@ -97,6 +98,34 @@ def supabase_count(query):
     return int(total)
 
 
+def payments_count(table, query):
+    """Return an exact count from a payments-project table."""
+    base_url = os.environ.get("PAYMENTS_SUPABASE_URL", "").rstrip("/")
+    api_key = os.environ.get("PAYMENTS_SUPABASE_KEY", "")
+    if not base_url or not api_key:
+        raise RuntimeError("Set PAYMENTS_SUPABASE_URL and PAYMENTS_SUPABASE_KEY in the local .env file.")
+    count_query = dict(query)
+    count_query["select"] = "registration_id"
+    url = f"{base_url}/rest/v1/{table}?{urlencode(count_query, doseq=True)}"
+    request = Request(
+        url,
+        headers={
+            "apikey": api_key,
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            "Prefer": "count=exact",
+            "Range": "0-0",
+        },
+        method="HEAD",
+    )
+    with urlopen(request, timeout=20) as response:
+        content_range = response.headers.get("Content-Range", "")
+    total = content_range.rsplit("/", 1)[-1]
+    if not total.isdigit():
+        raise RuntimeError("Payments Supabase did not return an exact count.")
+    return int(total)
+
+
 def mark_registration_email_sent(registration_id, column):
     if column not in ("query_email_sent", "payment_confirmation_email_sent"):
         raise ValueError("Unsupported email-status column.")
@@ -143,6 +172,36 @@ def payments_supabase_request(query, method="GET", payload=None, prefer=None):
     return result
 
 
+def old_payments_supabase_request(query, method="GET", payload=None, prefer=None):
+    """Read the existing 16 January list without writing to it."""
+    base_url = os.environ.get("PAYMENTS_SUPABASE_URL", "").rstrip("/")
+    api_key = os.environ.get("PAYMENTS_SUPABASE_KEY", "")
+    if not base_url or not api_key:
+        raise RuntimeError(
+            "Set PAYMENTS_SUPABASE_URL and PAYMENTS_SUPABASE_KEY in the local .env file."
+        )
+    url = f"{base_url}/rest/v1/{OLD_PAYMENTS_TABLE}?{urlencode(query, doseq=True)}"
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {
+        "apikey": api_key,
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/json",
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if prefer:
+        headers["Prefer"] = prefer
+    request = Request(url, data=body, headers=headers, method=method)
+    with urlopen(request, timeout=20) as response:
+        response_body = response.read()
+    if not response_body:
+        return []
+    result = json.loads(response_body.decode("utf-8"))
+    if not isinstance(result, list):
+        raise RuntimeError("Payments Supabase returned an unexpected response.")
+    return result
+
+
 def get_verified_team(registration_id):
     rows = payments_supabase_request(
         {
@@ -166,7 +225,7 @@ def database_error_code(error):
     return str(body.get("code", "unknown"))
 
 
-def sync_verified_team(registration, payment_sent=False):
+def sync_verified_team(registration, payment_sent=False, moved_from_old=False):
     registration_id = str(registration["registration_id"])
     existing = get_verified_team(registration_id)
     payload = {field: registration.get(field) for field in COPY_FIELD_NAMES}
@@ -178,6 +237,9 @@ def sync_verified_team(registration, payment_sent=False):
         payment_sent
         or (existing or {}).get("payment_confirmation_email_sent", False)
     )
+    if moved_from_old:
+        payload["moved_from_verified_teams_at"] = datetime.now(timezone.utc).isoformat()
+        payload["moved_from_table"] = OLD_PAYMENTS_TABLE
     payload["imported_at"] = (existing or {}).get("imported_at") or datetime.now(
         timezone.utc
     ).isoformat()
@@ -202,74 +264,6 @@ def sync_verified_team(registration, payment_sent=False):
             payload=payload,
             prefer="return=minimal",
         )
-
-
-def sync_approved_registrations():
-    """Copy all source-approved rows into the innovatia27 January target table."""
-    approved = supabase_request(
-        {
-            "select": COPY_FIELDS,
-            "verification_status": "eq.true",
-            "order": "registration_id.asc",
-        }
-    )
-    if not approved:
-        return 0
-
-    registration_ids = [str(row["registration_id"]) for row in approved]
-    existing_rows = payments_supabase_request(
-        {
-            "select": (
-                "id,registration_id,payment_status,verification_status,"
-                "payment_confirmation_email_sent,imported_at,verified_at"
-            ),
-            "registration_id": "in.(" + ",".join(registration_ids) + ")",
-        }
-    )
-    existing_by_id = {str(row["registration_id"]): row for row in existing_rows}
-    to_sync = [
-        row
-        for row in approved
-        if (
-            str(row["registration_id"]) not in existing_by_id
-            or existing_by_id[str(row["registration_id"])].get("verification_status") is not True
-        )
-    ]
-    if not to_sync:
-        return 0
-
-    now = datetime.now(timezone.utc).isoformat()
-    payloads = []
-    for registration in to_sync:
-        registration_id = str(registration["registration_id"])
-        existing = existing_by_id.get(registration_id, {})
-        payload = {field: registration.get(field) for field in COPY_FIELD_NAMES}
-        payload.update(
-            {
-                "team_size": 2 if registration.get("m2_name") else 1,
-                "payment_status": existing.get("payment_status") or "FALSE",
-                "verification_status": True,
-                "payment_confirmation_email_sent": bool(
-                    existing.get("payment_confirmation_email_sent", False)
-                ),
-                "imported_at": existing.get("imported_at") or now,
-            }
-        )
-        if existing.get("id"):
-            payload["id"] = existing["id"]
-        else:
-            payload["id"] = str(uuid4())
-        if existing.get("verified_at"):
-            payload["verified_at"] = existing["verified_at"]
-        payloads.append(payload)
-
-    payments_supabase_request(
-        {},
-        method="POST",
-        payload=payloads,
-        prefer="resolution=merge-duplicates,return=minimal",
-    )
-    return len(payloads)
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -346,12 +340,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            sync_approved_registrations()
-            total_count = supabase_count({})
-            total_confirmation_count = supabase_count(
+            total_count = payments_count(OLD_PAYMENTS_TABLE, {})
+            total_confirmation_count = payments_count(
+                PAYMENTS_TABLE,
                 {"payment_confirmation_email_sent": "eq.true"}
             )
-            rows = supabase_request(
+            rows = old_payments_supabase_request(
                 {
                     "select": PAYMENT_LIST_FIELDS,
                     "order": "registration_id.desc",
@@ -365,7 +359,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 verified_rows = payments_supabase_request(
                     {
                         "select": (
-                            "registration_id,payment_status,payment_confirmation_email_sent"
+                            "registration_id,payment_status,payment_confirmation_email_sent,"
+                            "moved_from_table"
                         ),
                         "registration_id": "in.(" + ",".join(registration_ids) + ")",
                     }
@@ -376,10 +371,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             for row in rows:
                 row["team_size"] = 2 if row.get("m2_name") else 1
                 verified = verified_by_id.get(row["registration_id"], {})
+                row["moved_to_9jan"] = (
+                    verified.get("moved_from_table") == OLD_PAYMENTS_TABLE
+                )
                 row["target_payment_status"] = verified.get("payment_status", "FALSE")
                 row["payment_confirmation_email_sent"] = bool(
-                    row.get("payment_confirmation_email_sent")
-                    or verified.get("payment_confirmation_email_sent", False)
+                    verified.get("payment_confirmation_email_sent", False)
                 )
             self.send_json(
                 200,
@@ -550,7 +547,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            rows = supabase_request(
+            rows = old_payments_supabase_request(
                 {
                     "select": COPY_FIELDS,
                     "registration_id": f"eq.{registration_id}",
@@ -587,7 +584,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             else "Not specified"
         )
         try:
-            sync_verified_team(row)
+            sync_verified_team(row, moved_from_old=True)
         except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
             detail = (
                 f"HTTP {error.code}, database code {database_error_code(error)}"
@@ -632,7 +629,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
 
         try:
-            sync_verified_team(row, payment_sent=True)
+            sync_verified_team(row, payment_sent=True, moved_from_old=True)
         except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
             print(f"Payment emails sent; participant sync failed with {type(error).__name__}.")
             self.send_json(

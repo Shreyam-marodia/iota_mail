@@ -38,7 +38,9 @@ ALTER TABLE public.verified_teams_9jan
   ADD COLUMN IF NOT EXISTS team_name text,
   ADD COLUMN IF NOT EXISTS verification_status boolean,
   ADD COLUMN IF NOT EXISTS year_of_study text,
-  ADD COLUMN IF NOT EXISTS payment_confirmation_email_sent boolean NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS payment_confirmation_email_sent boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS moved_from_table text,
+  ADD COLUMN IF NOT EXISTS moved_from_verified_teams_at timestamptz;
 
 DO $$
 BEGIN

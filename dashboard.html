@@ -323,7 +323,7 @@
         row.team_name, row.m1_name, row.m1_email, row.m2_name, row.m2_email,
         row.registration_id, row.payment_status
       ].filter(Boolean).join(" ").toLowerCase().includes(term)
-        && (!pendingOnly || !row.payment_confirmation_email_sent));
+        && (!pendingOnly || !row.moved_to_9jan));
       list.replaceChildren();
       if (!filtered.length) {
         list.append(element("div", "empty", paymentRegistrations.length
@@ -355,7 +355,11 @@
         flags.append(element("span", `flag${row.payment_confirmation_email_sent ? " sent" : ""}`, `Payment email ${row.payment_confirmation_email_sent ? "sent" : "not sent"}`));
         const foot = element("div", "card-foot");
         foot.append(element("div", "team-info", `${row.team_size}-member team · Source status: ${row.payment_status || "unknown"}`));
-        const button = element("button", "reply-btn", row.payment_confirmation_email_sent ? "Generate / resend →" : "Generate confirmation →");
+        const button = element(
+          "button",
+          "reply-btn",
+          row.moved_to_9jan ? "Resend Jan 9 confirmation →" : "Move to Jan 9 + send →"
+        );
         button.type = "button";
         button.addEventListener("click", () => openPayment(row));
         foot.append(button);
@@ -640,6 +644,7 @@
           }
           return;
         }
+        activePayment.moved_to_9jan = true;
         activePayment.payment_confirmation_email_sent = true;
         activePayment.target_payment_status = "TRUE";
         render();

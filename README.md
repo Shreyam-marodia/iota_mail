@@ -3,7 +3,8 @@
 A local dashboard for viewing non-empty `suggestions_query` values in
 `public.innovatia_2026_registrations` and sending a reply to either team member.
 It also generates payment confirmations for both team members and mirrors
-registration details to `verified_teams_9jan` in a second Supabase project.
+registration details to `verified_teams_9jan` in a second Supabase project when
+you explicitly move a team from the older `verified_teams` (16 January) list.
 
 ## Configure
 
@@ -39,7 +40,8 @@ payment confirmations, run
 [`payment_confirmation_schema.sql`](./payment_confirmation_schema.sql) in the
 second project's Supabase SQL Editor. It creates `verified_teams_9jan` from the
 existing table structure and extends it with the
-registration fields and a Boolean `payment_confirmation_email_sent` flag, and
+registration fields, move-tracking columns, and a Boolean
+`payment_confirmation_email_sent` flag, and
 adds a unique registration ID index to prevent duplicate mirror rows. It also
 preserves the existing `VERIFIED`/`CANCELLED` payment statuses while allowing
 the dashboard's `FALSE`/`TRUE` states.
@@ -55,6 +57,12 @@ Registration syncing excludes
 `suggestions_query`, the source `payment_status`, the source numeric `id`,
 `payment_screenshot_url`, `transaction_id`, and `upi_ref_id`; the target table
 uses its own UUID `id` and payment status.
+
+The dashboard does not automatically copy approved registrations. In the
+Payments tab, use “Move to Jan 9 + send” on a 16 January team. The original
+`verified_teams` row is preserved, the team is inserted or updated in
+`verified_teams_9jan`, and confirmation emails are sent to the selected team
+members.
 
 No third-party Python packages are required.
 
