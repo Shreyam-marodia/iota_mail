@@ -65,5 +65,25 @@ ALTER TABLE public.verified_teams_9jan
   ADD CONSTRAINT verified_teams_9jan_payment_status_check
   CHECK (payment_status IN ('VERIFIED', 'CANCELLED', 'TRUE', 'FALSE'));
 
--- The app only reads and upserts approved teams. Do not grant DELETE access.
+-- The app reads and upserts the January table. It does not receive broad
+-- DELETE access on the old table; deletion is restricted to the RPC below.
 GRANT SELECT, INSERT, UPDATE ON TABLE public.verified_teams_9jan TO service_role;
+
+-- Delete only the exact verified_teams row requested by the move action.
+-- This avoids granting broad DELETE access on the old table.
+CREATE OR REPLACE FUNCTION public.delete_verified_team_for_slot_move(
+  p_registration_id text
+)
+RETURNS SETOF public.verified_teams
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  DELETE FROM public.verified_teams
+  WHERE registration_id = p_registration_id
+    AND payment_status IN ('TRUE', 'VERIFIED')
+  RETURNING *;
+$$;
+
+REVOKE ALL ON FUNCTION public.delete_verified_team_for_slot_move(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.delete_verified_team_for_slot_move(text) TO service_role;

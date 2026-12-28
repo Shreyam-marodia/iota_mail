@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from mail_sender import send_payment_confirmation, send_reply
+from mail_sender import send_reply, send_slot_change_confirmation
 
 
 TABLE = "innovatia_2026_registrations"
@@ -200,6 +200,31 @@ def old_payments_supabase_request(query, method="GET", payload=None, prefer=None
     if not isinstance(result, list):
         raise RuntimeError("Payments Supabase returned an unexpected response.")
     return result
+
+
+def delete_old_verified_team(registration_id):
+    base_url = os.environ.get("PAYMENTS_SUPABASE_URL", "").rstrip("/")
+    api_key = os.environ.get("PAYMENTS_SUPABASE_KEY", "")
+    if not base_url or not api_key:
+        raise RuntimeError(
+            "Set PAYMENTS_SUPABASE_URL and PAYMENTS_SUPABASE_KEY in the local .env file."
+        )
+    request = Request(
+        f"{base_url}/rest/v1/rpc/delete_verified_team_for_slot_move",
+        data=json.dumps({"p_registration_id": registration_id}).encode("utf-8"),
+        headers={
+            "apikey": api_key,
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urlopen(request, timeout=20) as response:
+        response_body = response.read()
+    rows = json.loads(response_body.decode("utf-8")) if response_body else []
+    if not rows:
+        raise RuntimeError("The old verified_teams row was not deleted.")
 
 
 def get_verified_team(registration_id):
@@ -578,37 +603,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
         event_name = str(row.get("event_name") or "Innovatia 2026")
         team_name = str(row.get("team_name") or "your team")
+        participant_names = ", ".join(name for _, name in selected)
         payment_amount = (
             str(row["payment_amount"])
             if row.get("payment_amount") is not None
             else "Not specified"
         )
-        try:
-            sync_verified_team(row, moved_from_old=True)
-        except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
-            detail = (
-                f"HTTP {error.code}, database code {database_error_code(error)}"
-                if isinstance(error, HTTPError)
-                else type(error).__name__
-            )
-            print(f"Payment sync preflight failed: {detail}.")
-            self.send_json(
-                503,
-                {
-                    "error": (
-                        "Could not prepare the verified_teams_9jan record; no email was sent. "
-                        "Apply payment_confirmation_schema.sql and check second-project access."
-                    )
-                },
-            )
-            return
-
         sent_recipients = []
         for recipient_email, participant_name in selected:
             try:
-                send_payment_confirmation(
+                send_slot_change_confirmation(
                     recipient_email=recipient_email,
                     participant_name=participant_name,
+                    participant_names=participant_names,
                     team_name=team_name,
                     registration_id=registration_id,
                     event_name=event_name,
@@ -617,11 +624,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 )
                 sent_recipients.append(recipient_email)
             except (RuntimeError, OSError, smtplib.SMTPException) as error:
-                print(f"Payment email failed with {type(error).__name__}.")
+                print(f"Slot-change email failed with {type(error).__name__}.")
                 self.send_json(
                     502,
                     {
-                        "error": "Could not send to every selected recipient.",
+                        "error": "Could not send the slot-change email to every participant.",
                         "sent_recipients": sent_recipients,
                         "failed_recipient": recipient_email,
                     },
@@ -631,13 +638,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             sync_verified_team(row, payment_sent=True, moved_from_old=True)
         except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
-            print(f"Payment emails sent; participant sync failed with {type(error).__name__}.")
+            print(f"Slot-change emails sent; new-table sync failed with {type(error).__name__}.")
             self.send_json(
                 502,
                 {
                     "error": (
-                        "Payment email was sent, but payment status and sent flags could "
-                        "not be updated. Check verified_teams_9jan before retrying."
+                        "Slot-change emails were sent, but the new verified_teams_9jan "
+                        "row could not be created. The old row was preserved."
                     ),
                     "email_sent": True,
                     "sent_recipients": sent_recipients,
@@ -649,16 +656,33 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 registration_id, "payment_confirmation_email_sent"
             )
         except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
-            print(f"Payment emails sent; original database flag update failed with {type(error).__name__}.")
+            print(f"Slot-change email sent; original database flag update failed with {type(error).__name__}.")
             self.send_json(
                 502,
                 {
                     "error": (
-                        "Payment emails were sent and verified_teams_9jan was updated, but "
+                        "Slot-change email was sent and verified_teams_9jan was updated, but "
                         "payment_confirmation_email_sent could not be updated in the "
-                        "original database. Check both records before retrying."
+                        "original database. The old row was preserved."
                     ),
                     "email_sent": True,
+                    "sent_recipients": sent_recipients,
+                },
+            )
+            return
+        try:
+            delete_old_verified_team(registration_id)
+        except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
+            print(f"New Jan 9 row created, but old verified_teams deletion failed with {type(error).__name__}.")
+            self.send_json(
+                502,
+                {
+                    "error": (
+                        "The slot change was emailed and added to verified_teams_9jan, "
+                        "but the old verified_teams row could not be deleted."
+                    ),
+                    "email_sent": True,
+                    "new_record_created": True,
                     "sent_recipients": sent_recipients,
                 },
             )
@@ -666,7 +690,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_json(
             200,
             {
-                "message": "Confirmation sent; payment status and sent flags updated.",
+                "message": "9 January slot approved, emailed to both participants, and moved successfully.",
                 "sent_recipients": sent_recipients,
             },
         )

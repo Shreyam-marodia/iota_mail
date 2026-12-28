@@ -645,9 +645,9 @@
           }
           return;
         }
-        activePayment.moved_to_9jan = true;
-        activePayment.payment_confirmation_email_sent = true;
-        activePayment.target_payment_status = "TRUE";
+        const movedIndex = paymentRegistrations.indexOf(activePayment);
+        if (movedIndex >= 0) paymentRegistrations.splice(movedIndex, 1);
+        totalPaymentCount = Math.max(0, totalPaymentCount - 1);
         render();
         notice.className = "notice success";
         notice.textContent = data.message;

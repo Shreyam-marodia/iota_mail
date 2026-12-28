@@ -46,10 +46,11 @@ adds a unique registration ID index to prevent duplicate mirror rows. It also
 preserves the existing `VERIFIED`/`CANCELLED` payment statuses while allowing
 the dashboard's `FALSE`/`TRUE` states.
 
-The payment confirmation page sends separate emails to selected team-member
-addresses. After all selected emails succeed, it sets target `payment_status`
-to the text value `TRUE`, sets `verified_at`, and marks
-`payment_confirmation_email_sent` in both databases. A successful query reply
+The slot-change action sends separate HTML emails to both team members. After
+both emails succeed, it sets target `payment_status` to the text value `TRUE`,
+sets `verified_at`, marks `payment_confirmation_email_sent`, and removes the
+exact moved row from the old `verified_teams` table through a restricted RPC.
+A successful query reply
 sets `query_email_sent` only on the original registration row; query replies do
 not access the second project. The original registrations table must have
 `query_email_sent` and `payment_confirmation_email_sent` Boolean columns.

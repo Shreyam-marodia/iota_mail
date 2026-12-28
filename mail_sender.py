@@ -77,8 +77,57 @@ def send_payment_confirmation(
         "[Registration ID]": html.escape(registration_id),
         "[Event Name]": html.escape(event_name),
         "[Payment Amount]": html.escape(payment_amount),
-        "[Previous Slot]": PREVIOUS_SLOT,
-        "[Approved Slot]": APPROVED_SLOT,
+        "[Confirmation Message]": html.escape(confirmation_message).replace(
+            "\n", "<br />"
+        ),
+    }
+    for placeholder, value in replacements.items():
+        template = template.replace(placeholder, value)
+
+    message = EmailMessage()
+    message["Subject"] = "Payment confirmed – Team IoTA"
+    message["From"] = f"Team IoTA <{SENDER_EMAIL}>"
+    message["To"] = recipient_email
+    message.set_content(
+        f"Dear {participant_name},\n\n"
+        f"{confirmation_message}\n\n"
+        f"Team: {team_name}\n"
+        f"Event: {event_name}\n"
+        f"Registration ID: {registration_id}\n"
+        f"Payment amount: {payment_amount}\n\n"
+        "Best regards,\nTeam IoTA"
+    )
+    message.add_alternative(template, subtype="html")
+
+    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT) as smtp:
+        smtp.login(SENDER_EMAIL, SMTP_PASSWORD)
+        smtp.send_message(message)
+
+
+def send_slot_change_confirmation(
+    recipient_email: str,
+    participant_name: str,
+    participant_names: str,
+    team_name: str,
+    registration_id: str,
+    event_name: str,
+    payment_amount: str,
+    confirmation_message: str,
+) -> None:
+    """Send the separate HTML email used when a team is moved to 9 January."""
+    if not SENDER_EMAIL or not SMTP_PASSWORD:
+        raise RuntimeError("Set SENDER_EMAIL and SMTP_PASSWORD environment variables.")
+
+    template = Path(__file__).with_name("slot_change_confirmation.html").read_text(
+        encoding="utf-8"
+    )
+    replacements = {
+        "[Participant Name]": html.escape(participant_name),
+        "[Participant Names]": html.escape(participant_names),
+        "[Team Name]": html.escape(team_name),
+        "[Registration ID]": html.escape(registration_id),
+        "[Event Name]": html.escape(event_name),
+        "[Payment Amount]": html.escape(payment_amount),
         "[Confirmation Message]": html.escape(confirmation_message).replace(
             "\n", "<br />"
         ),
@@ -92,11 +141,13 @@ def send_payment_confirmation(
     message["To"] = recipient_email
     message.set_content(
         f"Dear {participant_name},\n\n"
-        "Your request to change your team to the 9 January slot has been approved.\n\n"
+        "Your request to shift your team from the 16 January slot to the "
+        "9 January slot has been approved.\n\n"
         f"{confirmation_message}\n\n"
-        f"Previous slot: {PREVIOUS_SLOT}\n"
-        f"Approved slot: {APPROVED_SLOT}\n\n"
+        "Previous slot: 16 January 2027\n"
+        "New slot: 9 January 2027\n\n"
         f"Team: {team_name}\n"
+        f"Participants: {participant_names}\n"
         f"Event: {event_name}\n"
         f"Registration ID: {registration_id}\n"
         f"Payment amount: {payment_amount}\n\n"
