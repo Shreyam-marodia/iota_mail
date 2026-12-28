@@ -194,7 +194,7 @@
       </div>
       <form class="modal-body" id="paymentForm">
         <div id="paymentFormNotice" hidden></div>
-        <div class="field"><label>Send separate copies to</label><div class="recipient-options" id="paymentRecipients"></div></div>
+        <div class="field"><label>Both participants will receive separate copies</label><div class="recipient-options" id="paymentRecipients"></div></div>
         <div class="field"><label for="paymentMessage">Confirmation message</label><textarea id="paymentMessage" maxlength="5000" required></textarea></div>
         <div class="field"><label>Included in the email</label><div class="original-query" id="paymentSummary"></div></div>
         <div class="modal-actions">
@@ -484,6 +484,7 @@
         checkbox.name = "paymentRecipient";
         checkbox.value = email;
         checkbox.checked = true;
+        checkbox.disabled = true;
         label.append(checkbox, document.createTextNode(memberLabel(row, index)));
         recipients.append(label);
       });

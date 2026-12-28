@@ -571,9 +571,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             for number in (1, 2)
             if row.get(f"m{number}_email")
         }
-        selected = [members.get(email.casefold()) for email in recipients]
-        if any(member is None for member in selected):
-            self.send_json(400, {"error": "Recipients must belong to this registration."})
+        selected = list(members.values())
+        if not selected:
+            self.send_json(400, {"error": "This registration has no participant email addresses."})
             return
 
         event_name = str(row.get("event_name") or "Innovatia 2026")
