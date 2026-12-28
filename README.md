@@ -46,23 +46,27 @@ adds a unique registration ID index to prevent duplicate mirror rows. It also
 preserves the existing `VERIFIED`/`CANCELLED` payment statuses while allowing
 the dashboard's `FALSE`/`TRUE` states.
 
-The slot-change action sends separate HTML emails to both team members. After
-both emails succeed, it sets target `payment_status` to the text value `TRUE`,
-sets `verified_at`, marks `payment_confirmation_email_sent`, and removes the
-exact moved row from the old `verified_teams` table through a restricted RPC.
+The slot-change action sends separate HTML emails to both team members. It
+preserves the existing payment status, updates the main registration's
+`slot_date`, and removes the exact moved row from the old `verified_teams`
+table through a restricted RPC only after the emails, destination write, and
+main-table update succeed. It never reads or writes `slot_date` on either
+verified-team table.
 A successful query reply
 sets `query_email_sent` only on the original registration row; query replies do
 not access the second project. The original registrations table must have
 `query_email_sent` and `payment_confirmation_email_sent` Boolean columns.
-Registration syncing excludes
-`suggestions_query`, the source `payment_status`, the source numeric `id`,
-`payment_screenshot_url`, `transaction_id`, and `upi_ref_id`; the target table
-uses its own UUID `id` and payment status.
+Registration syncing excludes `suggestions_query` and preserves the existing
+payment status. The payment-detail columns `payment_screenshot_url`,
+`transaction_id`, and `upi_ref_id` are not present in the verified tables and
+are not added by this project. Approval is required before adding any such
+columns or SQL.
 
-The dashboard does not automatically copy approved registrations. Use the
-`16 January registrations` tab and click `Move to Jan 9 + send` on a team. The
-`9 January registrations` tab reads the new table separately and shows its own
-registration and confirmation counts.
+The `Total registrations` tab has its own `Send confirmation` action. It uses
+`payment_confirmation.html`, sends to both participants, and then copies the
+team to the table selected by the main registration's `slot_date`; it never
+deletes a row. The `16 January registrations` tab has the separate
+`Move to Jan 9 + send` action and uses `slot_date_change.html`.
 
 ## Current four-tab and slot-date workflow
 
@@ -72,25 +76,21 @@ The dashboard has exactly four views:
    reply workflow.
 2. `Total registrations`: every row from
    `public.innovatia_2026_registrations`.
-3. `9 January registrations`: verified rows from `verified_teams_9jan` whose
-   `slot_date` is `2027-01-09` and whose slot-change email is complete.
-4. `16 January registrations`: verified rows from `verified_teams` whose
-   `slot_date` is `2027-01-16`, with the `Move to Jan 9` action.
+3. `9 January registrations`: every row in `verified_teams_9jan`.
+4. `16 January registrations`: every row in `verified_teams`, with the
+   `Move to Jan 9` action.
 
 The main project's `slot_date` is a PostgreSQL `date`; Supabase returns its
-values in ISO format such as `2027-01-09` and `2027-01-16`. The verified-team
-tables originally did not contain `slot_date`, so run the separate
-`slot_date_schema.sql` script after reviewing it. The app reports and displays
-registration IDs whose verified-table `slot_date` is still null.
+values in ISO format such as `2027-01-09` and `2027-01-16`. Table identity,
+not a verified-table `slot_date`, decides which date tab a row belongs to. If a
+registration exists in both verified tables while a move is incomplete, the
+dashboard keeps it visible only in the 16 January tab until the old row is
+deleted. `slot_date_schema.sql` is now a read-only note and makes no schema
+changes. Do not add payment-detail columns without approval.
 
-`slot_date_schema.sql` also adds `slot_change_email_sent`,
-`slot_change_email_m1_sent`, and `slot_change_email_m2_sent` to the new table.
-The per-member flags make retries skip members whose emails were already
-recorded as delivered. A partially moved team remains in the 16 January tab
-and is excluded from the completed 9 January count until all emails succeed.
-
-Run both `payment_confirmation_schema.sql` and `slot_date_schema.sql` in the
-payments project's SQL Editor. Neither script deletes rows or drops columns.
+Run `payment_confirmation_schema.sql` only if the payments project still needs
+the destination table, tracking columns, unique registration index, or the
+restricted delete RPC. It does not delete rows or drop columns.
 
 ## Detailed completed workflow
 
@@ -106,23 +106,38 @@ payments project's SQL Editor. Neither script deletes rows or drops columns.
   only the rows currently stored in the new list and does not show the move
   action.
 
-### Move and email sequence
+### Payment confirmation sequence
+
+When `Send confirmation` is used from `Total registrations`, the server:
+
+1. Reads the exact registration and its main-table `slot_date`.
+2. Rejects missing or unexpected dates and registrations already in the other
+   verified table before sending anything.
+3. Sends the existing `payment_confirmation.html` email to each participant.
+4. Copies or updates the row in the matching verified table and sets
+   `payment_confirmation_email_sent` without changing stored `payment_status`.
+
+No row is deleted by this action.
+
+### Slot-change move and email sequence
 
 When `Move to Jan 9 + send` is used, the server:
 
 1. Reads the exact registration from `verified_teams`.
 2. Collects both participant names and email addresses.
-3. Sends the separate HTML slot-change email to both participants.
-4. Inserts or updates the registration in `verified_teams_9jan`.
-5. Sets the new row's payment status to `TRUE`, records `verified_at`, marks
-   `payment_confirmation_email_sent`, and records the old source table.
-6. Updates the original registration's payment-confirmation flag.
-7. Deletes only that exact registration row from the old `verified_teams` table.
+3. Inserts or updates the registration in `verified_teams_9jan`, preserving the
+   old payment status and already-recorded per-member delivery flags.
+4. Sends the separate HTML slot-change email only to members not already
+   recorded as sent.
+5. Updates exactly one matching main registration row to `2027-01-09`.
+6. Deletes only that exact registration row from the old `verified_teams` table.
 
-The old row is not deleted before email delivery and the new-table write have
-succeeded. If any earlier step fails, the old row remains available. If the
-final deletion fails, the new row and emails remain and the response reports
-that the old row still needs cleanup.
+The old row is not deleted before email delivery, the new-table write, and the
+main-table update have succeeded. If the main-table update fails, the old row
+remains available and a retry reuses the destination row and delivery flags
+without resending completed member emails. If final deletion fails, the new
+row and emails remain and the response reports that the old row still needs
+cleanup.
 
 ### Email templates
 

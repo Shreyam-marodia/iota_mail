@@ -242,8 +242,6 @@
     let totalAllCount = 0;
     let totalPaymentCount = 0;
     let totalConfirmationCount = 0;
-    let missingSlotDateCount = 0;
-    let missingSlotDateRows = [];
     const list = document.getElementById("queryList");
 
     function element(tag, className, text) {
@@ -277,7 +275,7 @@
           row => row.payment_confirmation_email_sent
         ).length;
       } else {
-        const jan9 = currentView === "jan9";
+        const jan9 = currentView === "9jan";
         document.getElementById("firstStatLabel").textContent = jan9
           ? "9 January registrations"
           : "16 January registrations";
@@ -361,6 +359,10 @@
         const summary = element("div", "query", `${row.event_name || "Innovatia 2026"} · Slot: ${row.slot_date || "Not assigned"}`);
         const foot = element("div", "card-foot");
         foot.append(element("div", "team-info", `${row.team_size}-member team · Payment email ${row.payment_confirmation_email_sent ? "sent" : "not sent"}`));
+        const confirmationButton = element("button", "reply-btn", "Send confirmation →");
+        confirmationButton.type = "button";
+        confirmationButton.addEventListener("click", () => openPayment(row));
+        foot.append(confirmationButton);
         card.append(head, summary, foot);
         list.append(card);
       });
@@ -369,22 +371,15 @@
 
     function renderPaymentRows() {
       const term = document.getElementById("searchInput").value.trim().toLowerCase();
-      const pendingOnly = document.getElementById("statusFilter").value === "pending";
       const filtered = paymentRegistrations.filter(row => [
         row.team_name, row.m1_name, row.m1_email, row.m2_name, row.m2_email,
         row.registration_id, row.payment_status
       ].filter(Boolean).join(" ").toLowerCase().includes(term)
-        && (!pendingOnly || !row.slot_change_email_sent));
+      );
       list.replaceChildren();
-      if (missingSlotDateCount) {
-        const ids = missingSlotDateRows.map(row => row.registration_id).join(", ");
-        list.append(element("div", "state error", `${missingSlotDateCount} verified row(s) have no slot_date. Registration IDs: ${ids}`));
-      }
       if (!filtered.length) {
         list.append(element("div", "empty", paymentRegistrations.length
-          ? pendingOnly
-            ? (term ? "No pending payment confirmations match your search." : "No pending payment confirmations.")
-            : "No registrations match your search."
+          ? "No registrations match your search."
           : "No registrations found."));
       }
 
@@ -397,7 +392,9 @@
         details.append(element("div", "person-name", name));
         details.append(element("div", "person-meta", `${row.m1_name || "Team leader"} · ${row.registration_id}`));
         person.append(element("div", "avatar", name.trim().slice(0, 2).toUpperCase()), details);
-        const targetStatus = row.verification_status === true ? "TRUE" : "FALSE";
+        const targetStatus = row.verification_status === true
+          ? "TRUE"
+          : row.verification_status === false ? "FALSE" : "NULL";
         head.append(person, element("span", `badge${targetStatus.toUpperCase() === "TRUE" ? " paid" : ""}`, targetStatus));
 
         const summary = element(
@@ -406,11 +403,15 @@
           `${row.event_name || "Innovatia 2026"} · Payment amount: ${row.payment_amount ?? "Not specified"}`
         );
         const flags = element("div", "payment-meta");
-        flags.append(element("span", `flag${row.query_email_sent ? " sent" : ""}`, `Query reply ${row.query_email_sent ? "sent" : "not sent"}`));
-        flags.append(element("span", `flag${row.slot_change_email_sent ? " sent" : ""}`, `Slot-change email ${row.slot_change_email_sent ? "sent" : "not sent"}`));
+        const slotChangeText = row.slot_change_email_sent == null
+          ? "not present"
+          : row.slot_change_email_sent ? "true" : "false";
+        flags.append(element("span", `flag${row.verification_status === true ? " sent" : ""}`, `Verification status: ${targetStatus}`));
+        flags.append(element("span", `flag${row.slot_change_email_sent ? " sent" : ""}`, `Slot-change email: ${slotChangeText}`));
+        flags.append(element("span", `flag${row.payment_confirmation_email_sent ? " sent" : ""}`, `Payment confirmation: ${row.payment_confirmation_email_sent ? "true" : "false"}`));
         const foot = element("div", "card-foot");
         foot.append(element("div", "team-info", `${row.team_size}-member team · Source status: ${row.payment_status || "unknown"}`));
-        if (currentView === "jan16") {
+        if (currentView === "16jan") {
           const button = element("button", "reply-btn", "Move to Jan 9 + send →");
           button.type = "button";
           button.addEventListener("click", () => openPayment(row));
@@ -475,7 +476,8 @@
         list.replaceChildren(element("div", "state", "Loading all registrations…"));
       }
       try {
-        const response = await fetch(`/api/registrations?view=all&offset=${allOffset}`, { cache: "no-store" });
+        const sent = document.getElementById("statusFilter").value === "pending" ? "&sent=no" : "";
+        const response = await fetch(`/api/registrations?view=all&offset=${allOffset}${sent}`, { cache: "no-store" });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not load registrations.");
         allRegistrations.push(...data.registrations);
@@ -501,8 +503,6 @@
         paymentRegistrations.splice(0, paymentRegistrations.length);
         paymentOffset = 0;
         paymentHasMore = false;
-        missingSlotDateCount = 0;
-        missingSlotDateRows = [];
         list.replaceChildren(element("div", "state", "Loading payment registrations…"));
       }
       try {
@@ -514,8 +514,6 @@
         totalConfirmationCount = data.total_confirmation_count ?? paymentRegistrations.filter(
           row => row.payment_confirmation_email_sent
         ).length;
-        missingSlotDateCount = data.missing_slot_date_count ?? 0;
-        missingSlotDateRows = data.missing_slot_date_rows ?? [];
         paymentOffset = data.next_offset;
         paymentHasMore = data.has_more;
         render();
@@ -578,8 +576,9 @@
         recipients.append(label);
       });
       const amount = row.payment_amount == null ? "Not specified" : row.payment_amount;
-      document.getElementById("paymentMessage").value =
-        `This is to confirm that we have received and verified the payment for your team’s registration.`;
+      document.getElementById("paymentMessage").value = currentView === "16jan"
+        ? "Your request to move your team to the 9 January slot has been approved."
+        : "This is to confirm that we have received and verified the payment for your team’s registration.";
       document.getElementById("paymentSummary").textContent =
         `Team: ${row.team_name || "Not specified"} · Event: ${row.event_name || "Innovatia 2026"} · Registration ID: ${row.registration_id} · Payment amount: ${amount}`;
       document.getElementById("paymentFormNotice").hidden = true;
@@ -601,9 +600,10 @@
       currentView = view;
       const queries = view === "queries";
       const all = view === "all";
-      const jan16 = view === "jan16";
+      const jan16 = view === "16jan";
       document.querySelector('#statusFilter option[value="pending"]').textContent =
-        queries ? "Pending replies only" : all ? "Unconfirmed registrations" : "Pending confirmations only";
+        queries ? "Pending replies only" : all ? "Unconfirmed registrations" : "All date-tab rows";
+      document.getElementById("statusFilter").disabled = !queries && !all;
       document.getElementById("statusFilter").setAttribute(
         "aria-label",
         queries ? "Filter by reply status" : all ? "Filter by confirmation status" : "Filter by payment confirmation status"
@@ -611,11 +611,11 @@
       document.getElementById("queriesTab").classList.toggle("active", queries);
       document.getElementById("allTab").classList.toggle("active", all);
       document.getElementById("jan16Tab").classList.toggle("active", jan16);
-      document.getElementById("jan9Tab").classList.toggle("active", view === "jan9");
+      document.getElementById("jan9Tab").classList.toggle("active", view === "9jan");
       document.getElementById("queriesTab").setAttribute("aria-current", queries ? "page" : "false");
       document.getElementById("allTab").setAttribute("aria-current", all ? "page" : "false");
       document.getElementById("jan16Tab").setAttribute("aria-current", jan16 ? "page" : "false");
-      document.getElementById("jan9Tab").setAttribute("aria-current", view === "jan9" ? "page" : "false");
+      document.getElementById("jan9Tab").setAttribute("aria-current", view === "9jan" ? "page" : "false");
       document.getElementById("pageTitle").textContent = queries
         ? "Participant queries"
         : all ? "Total registrations"
@@ -641,7 +641,10 @@
     }
 
     document.getElementById("searchInput").addEventListener("input", render);
-    document.getElementById("statusFilter").addEventListener("change", render);
+    document.getElementById("statusFilter").addEventListener("change", () => {
+      if (currentView === "all") loadAll(true);
+      else render();
+    });
     document.getElementById("refreshButton").addEventListener("click", () => {
       if (currentView === "queries") loadRows(true);
       else if (currentView === "all") loadAll(true);
@@ -654,8 +657,8 @@
     });
     document.getElementById("queriesTab").addEventListener("click", () => setView("queries"));
     document.getElementById("allTab").addEventListener("click", () => setView("all"));
-    document.getElementById("jan16Tab").addEventListener("click", () => setView("jan16"));
-    document.getElementById("jan9Tab").addEventListener("click", () => setView("jan9"));
+    document.getElementById("jan16Tab").addEventListener("click", () => setView("16jan"));
+    document.getElementById("jan9Tab").addEventListener("click", () => setView("9jan"));
     document.getElementById("closeModal").addEventListener("click", closeReply);
     document.getElementById("cancelReply").addEventListener("click", closeReply);
     document.getElementById("replyModal").addEventListener("click", event => {
@@ -728,7 +731,8 @@
       button.textContent = "Sending…";
       notice.hidden = true;
       try {
-        const response = await fetch("/api/payment-confirmations", {
+        const endpoint = currentView === "16jan" ? "/api/slot-changes" : "/api/payment-confirmations";
+        const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -755,9 +759,13 @@
           }
           return;
         }
-        const movedIndex = paymentRegistrations.indexOf(activePayment);
-        if (movedIndex >= 0) paymentRegistrations.splice(movedIndex, 1);
-        totalPaymentCount = Math.max(0, totalPaymentCount - 1);
+        if (currentView === "16jan") {
+          const movedIndex = paymentRegistrations.indexOf(activePayment);
+          if (movedIndex >= 0) paymentRegistrations.splice(movedIndex, 1);
+          totalPaymentCount = Math.max(0, totalPaymentCount - 1);
+        } else {
+          activePayment.payment_confirmation_email_sent = true;
+        }
         render();
         notice.className = "notice success";
         notice.textContent = data.message;
