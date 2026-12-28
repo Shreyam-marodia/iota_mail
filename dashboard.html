@@ -146,7 +146,8 @@
       </div>
       <div class="nav-label">Workspace</div>
       <button class="nav-item active" id="queriesTab" type="button" aria-current="page"><span class="nav-icon">⌑</span> Participant queries</button>
-      <button class="nav-item" id="paymentsTab" type="button"><span class="nav-icon">$</span> Payment confirmations</button>
+      <button class="nav-item" id="jan16Tab" type="button"><span class="nav-icon">16</span> 16 January registrations</button>
+      <button class="nav-item" id="jan9Tab" type="button"><span class="nav-icon">9</span> 9 January registrations</button>
       <div class="side-footer">
         <div class="connection"><span class="dot"></span> Local dashboard</div>
         Supabase registration data stays behind the local Python API.
@@ -261,9 +262,12 @@
           row => String(row.payment_status || "").toLowerCase() === "paid"
         ).length;
       } else {
-        document.getElementById("firstStatLabel").textContent = "Total participants";
+        const jan9 = currentView === "jan9";
+        document.getElementById("firstStatLabel").textContent = jan9
+          ? "9 January registrations"
+          : "16 January registrations";
         document.getElementById("secondStatLabel").textContent = "Confirmations sent";
-        document.getElementById("currentViewLabel").textContent = "Payments";
+        document.getElementById("currentViewLabel").textContent = jan9 ? "9 January" : "16 January";
         document.getElementById("queryCount").textContent = totalPaymentCount;
         document.getElementById("paidCount").textContent = totalConfirmationCount;
       }
@@ -323,7 +327,9 @@
         row.team_name, row.m1_name, row.m1_email, row.m2_name, row.m2_email,
         row.registration_id, row.payment_status
       ].filter(Boolean).join(" ").toLowerCase().includes(term)
-        && (!pendingOnly || !row.moved_to_9jan));
+        && (!pendingOnly || (currentView === "jan9"
+          ? !row.payment_confirmation_email_sent
+          : !row.moved_to_9jan)));
       list.replaceChildren();
       if (!filtered.length) {
         list.append(element("div", "empty", paymentRegistrations.length
@@ -355,14 +361,14 @@
         flags.append(element("span", `flag${row.payment_confirmation_email_sent ? " sent" : ""}`, `Payment email ${row.payment_confirmation_email_sent ? "sent" : "not sent"}`));
         const foot = element("div", "card-foot");
         foot.append(element("div", "team-info", `${row.team_size}-member team · Source status: ${row.payment_status || "unknown"}`));
-        const button = element(
-          "button",
-          "reply-btn",
-          row.moved_to_9jan ? "Resend Jan 9 confirmation →" : "Move to Jan 9 + send →"
-        );
-        button.type = "button";
-        button.addEventListener("click", () => openPayment(row));
-        foot.append(button);
+        if (currentView === "jan16") {
+          const button = element("button", "reply-btn", "Move to Jan 9 + send →");
+          button.type = "button";
+          button.addEventListener("click", () => openPayment(row));
+          foot.append(button);
+        } else {
+          foot.append(element("span", "badge paid", "Confirmed for 9 January"));
+        }
         card.append(head, summary, flags, foot);
         list.append(card);
       });
@@ -419,7 +425,7 @@
         list.replaceChildren(element("div", "state", "Loading payment registrations…"));
       }
       try {
-        const response = await fetch(`/api/payments?offset=${paymentOffset}`, { cache: "no-store" });
+        const response = await fetch(`/api/payments?list=${currentView}&offset=${paymentOffset}`, { cache: "no-store" });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not load payment registrations.");
         paymentRegistrations.push(...data.registrations);
@@ -511,6 +517,7 @@
     function setView(view) {
       currentView = view;
       const queries = view === "queries";
+      const jan16 = view === "jan16";
       document.querySelector('#statusFilter option[value="pending"]').textContent =
         queries ? "Pending replies only" : "Pending confirmations only";
       document.getElementById("statusFilter").setAttribute(
@@ -518,14 +525,22 @@
         queries ? "Filter by reply status" : "Filter by payment confirmation status"
       );
       document.getElementById("queriesTab").classList.toggle("active", queries);
-      document.getElementById("paymentsTab").classList.toggle("active", !queries);
+      document.getElementById("jan16Tab").classList.toggle("active", jan16);
+      document.getElementById("jan9Tab").classList.toggle("active", view === "jan9");
       document.getElementById("queriesTab").setAttribute("aria-current", queries ? "page" : "false");
-      document.getElementById("paymentsTab").setAttribute("aria-current", queries ? "false" : "page");
-      document.getElementById("pageTitle").textContent = queries ? "Participant queries" : "Payment confirmations";
+      document.getElementById("jan16Tab").setAttribute("aria-current", jan16 ? "page" : "false");
+      document.getElementById("jan9Tab").setAttribute("aria-current", view === "jan9" ? "page" : "false");
+      document.getElementById("pageTitle").textContent = queries
+        ? "Participant queries"
+        : jan16 ? "16 January registrations" : "9 January registrations";
       document.getElementById("pageSubtitle").textContent = queries
         ? "Review a question, choose a recipient, and send a clear reply."
-        : "Generate a payment confirmation and update the verified-team record.";
-      document.getElementById("listTitle").textContent = queries ? "Questions from participants" : "Registered teams";
+        : jan16
+          ? "Move a verified team to the 9 January slot and email both participants."
+          : "Confirmed registrations moved to the 9 January slot.";
+      document.getElementById("listTitle").textContent = queries
+        ? "Questions from participants"
+        : jan16 ? "16 January verified teams" : "9 January verified teams";
       document.getElementById("searchInput").placeholder = queries
         ? "Search name, email, or question"
         : "Search team, name, or registration ID";
@@ -545,7 +560,8 @@
       else loadPayments(false);
     });
     document.getElementById("queriesTab").addEventListener("click", () => setView("queries"));
-    document.getElementById("paymentsTab").addEventListener("click", () => setView("payments"));
+    document.getElementById("jan16Tab").addEventListener("click", () => setView("jan16"));
+    document.getElementById("jan9Tab").addEventListener("click", () => setView("jan9"));
     document.getElementById("closeModal").addEventListener("click", closeReply);
     document.getElementById("cancelReply").addEventListener("click", closeReply);
     document.getElementById("replyModal").addEventListener("click", event => {

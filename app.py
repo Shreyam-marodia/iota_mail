@@ -365,44 +365,35 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            total_count = payments_count(OLD_PAYMENTS_TABLE, {})
+            requested_list = params.get("list", ["16jan"])[0]
+            if requested_list not in ("16jan", "9jan"):
+                self.send_json(400, {"error": "Payment list must be 16jan or 9jan."})
+                return
+            payment_table = OLD_PAYMENTS_TABLE if requested_list == "16jan" else PAYMENTS_TABLE
+            list_filter = {}
+            total_count = payments_count(payment_table, list_filter)
             total_confirmation_count = payments_count(
-                PAYMENTS_TABLE,
-                {"payment_confirmation_email_sent": "eq.true"}
+                payment_table,
+                {**list_filter, "payment_confirmation_email_sent": "eq.true"}
             )
-            rows = old_payments_supabase_request(
+            payment_request = (
+                old_payments_supabase_request
+                if requested_list == "16jan"
+                else payments_supabase_request
+            )
+            rows = payment_request(
                 {
                     "select": PAYMENT_LIST_FIELDS,
+                    **list_filter,
                     "order": "registration_id.desc",
                     "limit": str(PAGE_SIZE),
                     "offset": str(offset),
                 }
             )
-            registration_ids = [str(row["registration_id"]) for row in rows]
-            verified_rows = []
-            if registration_ids:
-                verified_rows = payments_supabase_request(
-                    {
-                        "select": (
-                            "registration_id,payment_status,payment_confirmation_email_sent,"
-                            "moved_from_table"
-                        ),
-                        "registration_id": "in.(" + ",".join(registration_ids) + ")",
-                    }
-                )
-            verified_by_id = {
-                row["registration_id"]: row for row in verified_rows
-            }
             for row in rows:
                 row["team_size"] = 2 if row.get("m2_name") else 1
-                verified = verified_by_id.get(row["registration_id"], {})
-                row["moved_to_9jan"] = (
-                    verified.get("moved_from_table") == OLD_PAYMENTS_TABLE
-                )
-                row["target_payment_status"] = verified.get("payment_status", "FALSE")
-                row["payment_confirmation_email_sent"] = bool(
-                    verified.get("payment_confirmation_email_sent", False)
-                )
+                row["moved_to_9jan"] = requested_list == "9jan"
+                row["target_payment_status"] = row.get("payment_status", "FALSE")
             self.send_json(
                 200,
                 {
@@ -419,7 +410,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 503,
                 {
                     "error": (
-                        "The payment-sync schema is not ready. Apply "
+                        "The payment-list schema is not ready. Apply "
                         "payment_confirmation_schema.sql in the payments Supabase project."
                     )
                 },
