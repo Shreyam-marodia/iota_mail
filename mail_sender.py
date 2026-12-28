@@ -13,6 +13,8 @@ SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.zoho.in")
 SMTP_PORT = int(os.environ.get("SMTP_PORT", "465"))
 SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "")
 SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+PREVIOUS_SLOT = "16 January 2027"
+APPROVED_SLOT = "9 January 2027"
 
 
 def send_reply(
@@ -75,6 +77,8 @@ def send_payment_confirmation(
         "[Registration ID]": html.escape(registration_id),
         "[Event Name]": html.escape(event_name),
         "[Payment Amount]": html.escape(payment_amount),
+        "[Previous Slot]": PREVIOUS_SLOT,
+        "[Approved Slot]": APPROVED_SLOT,
         "[Confirmation Message]": html.escape(confirmation_message).replace(
             "\n", "<br />"
         ),
@@ -83,12 +87,15 @@ def send_payment_confirmation(
         template = template.replace(placeholder, value)
 
     message = EmailMessage()
-    message["Subject"] = "Payment confirmed – Team IoTA"
+    message["Subject"] = "9 January slot change approved – Team IoTA"
     message["From"] = f"Team IoTA <{SENDER_EMAIL}>"
     message["To"] = recipient_email
     message.set_content(
         f"Dear {participant_name},\n\n"
+        "Your request to change your team to the 9 January slot has been approved.\n\n"
         f"{confirmation_message}\n\n"
+        f"Previous slot: {PREVIOUS_SLOT}\n"
+        f"Approved slot: {APPROVED_SLOT}\n\n"
         f"Team: {team_name}\n"
         f"Event: {event_name}\n"
         f"Registration ID: {registration_id}\n"
