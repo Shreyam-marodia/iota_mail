@@ -62,3 +62,6 @@ ALTER TABLE public.verified_teams_9jan
 ALTER TABLE public.verified_teams_9jan
   ADD CONSTRAINT verified_teams_9jan_payment_status_check
   CHECK (payment_status IN ('VERIFIED', 'CANCELLED', 'TRUE', 'FALSE'));
+
+-- The app only reads and upserts approved teams. Do not grant DELETE access.
+GRANT SELECT, INSERT, UPDATE ON TABLE public.verified_teams_9jan TO service_role;
