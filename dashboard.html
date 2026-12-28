@@ -233,6 +233,8 @@
     let queryHasMore = false;
     let paymentOffset = 0;
     let paymentHasMore = false;
+    let totalQueryCount = 0;
+    let totalPaymentCount = 0;
     const list = document.getElementById("queryList");
 
     function element(tag, className, text) {
@@ -253,15 +255,15 @@
         document.getElementById("firstStatLabel").textContent = "Queries loaded";
         document.getElementById("secondStatLabel").textContent = "Paid query registrations";
         document.getElementById("currentViewLabel").textContent = "Inbox";
-        document.getElementById("queryCount").textContent = registrations.length;
+        document.getElementById("queryCount").textContent = totalQueryCount;
         document.getElementById("paidCount").textContent = registrations.filter(
           row => String(row.payment_status || "").toLowerCase() === "paid"
         ).length;
       } else {
-        document.getElementById("firstStatLabel").textContent = "Registrations loaded";
+        document.getElementById("firstStatLabel").textContent = "Total participants";
         document.getElementById("secondStatLabel").textContent = "Confirmations sent";
         document.getElementById("currentViewLabel").textContent = "Payments";
-        document.getElementById("queryCount").textContent = paymentRegistrations.length;
+        document.getElementById("queryCount").textContent = totalPaymentCount;
         document.getElementById("paidCount").textContent = paymentRegistrations.filter(
           row => row.payment_confirmation_email_sent
         ).length;
@@ -341,7 +343,7 @@
         details.append(element("div", "person-name", name));
         details.append(element("div", "person-meta", `${row.m1_name || "Team leader"} · ${row.registration_id}`));
         person.append(element("div", "avatar", name.trim().slice(0, 2).toUpperCase()), details);
-        const targetStatus = String(row.target_payment_status || "FALSE");
+        const targetStatus = row.verification_status === true ? "TRUE" : "FALSE";
         head.append(person, element("span", `badge${targetStatus.toUpperCase() === "TRUE" ? " paid" : ""}`, targetStatus));
 
         const summary = element(
@@ -386,6 +388,7 @@
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not load registrations.");
         registrations.push(...data.registrations);
+        totalQueryCount = data.total_count ?? registrations.length;
         queryOffset = data.next_offset;
         queryHasMore = data.has_more;
         render();
@@ -417,6 +420,7 @@
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not load payment registrations.");
         paymentRegistrations.push(...data.registrations);
+        totalPaymentCount = data.total_count ?? paymentRegistrations.length;
         paymentOffset = data.next_offset;
         paymentHasMore = data.has_more;
         render();

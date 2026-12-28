@@ -1,8 +1,13 @@
 -- Run once in the SQL Editor for the payments Supabase project.
+-- This creates the new January destination table without changing or deleting
+-- the existing verified_teams table or any of its rows/columns.
 -- Source payment screenshot/reference fields and suggestions_query are
--- deliberately not mirrored into verified_teams.
+-- deliberately not mirrored into verified_teams_9jan.
 
-ALTER TABLE public.verified_teams
+CREATE TABLE IF NOT EXISTS public.verified_teams_9jan
+  (LIKE public.verified_teams INCLUDING DEFAULTS INCLUDING CONSTRAINTS);
+
+ALTER TABLE public.verified_teams_9jan
   ADD COLUMN IF NOT EXISTS college text,
   ADD COLUMN IF NOT EXISTS created_at timestamptz,
   ADD COLUMN IF NOT EXISTS department text,
@@ -39,21 +44,21 @@ DO $$
 BEGIN
   IF EXISTS (
     SELECT 1
-    FROM public.verified_teams
+    FROM public.verified_teams_9jan
     GROUP BY registration_id
     HAVING count(*) > 1
   ) THEN
-    RAISE EXCEPTION 'verified_teams contains duplicate registration_id values; resolve duplicates before adding the unique index';
+    RAISE EXCEPTION 'verified_teams_9jan contains duplicate registration_id values; resolve duplicates before adding the unique index';
   END IF;
 END;
 $$;
 
-CREATE UNIQUE INDEX IF NOT EXISTS verified_teams_registration_id_uidx
-  ON public.verified_teams (registration_id);
+CREATE UNIQUE INDEX IF NOT EXISTS verified_teams_9jan_registration_id_uidx
+  ON public.verified_teams_9jan (registration_id);
 
-ALTER TABLE public.verified_teams
-  DROP CONSTRAINT IF EXISTS verified_teams_payment_status_check;
+ALTER TABLE public.verified_teams_9jan
+  DROP CONSTRAINT IF EXISTS verified_teams_9jan_payment_status_check;
 
-ALTER TABLE public.verified_teams
-  ADD CONSTRAINT verified_teams_payment_status_check
+ALTER TABLE public.verified_teams_9jan
+  ADD CONSTRAINT verified_teams_9jan_payment_status_check
   CHECK (payment_status IN ('VERIFIED', 'CANCELLED', 'TRUE', 'FALSE'));

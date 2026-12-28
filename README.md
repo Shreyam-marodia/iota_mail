@@ -3,7 +3,7 @@
 A local dashboard for viewing non-empty `suggestions_query` values in
 `public.innovatia_2026_registrations` and sending a reply to either team member.
 It also generates payment confirmations for both team members and mirrors
-registration details to `verified_teams` in a second Supabase project.
+registration details to `verified_teams_9jan` in a second Supabase project.
 
 ## Configure
 
@@ -15,7 +15,7 @@ Put these values in a local `.env` file beside `app.py`:
   columns. Keep all keys server-side; never put a service-role key in the HTML or
   expose this local server publicly.
 - `PAYMENTS_SUPABASE_URL` and `PAYMENTS_SUPABASE_KEY`: the second project URL
-  and a server-only key with read/write access to `public.verified_teams`
+  and a server-only key with read/write access to `public.verified_teams_9jan`
 - `SMTP_HOST`: defaults to `smtp.zoho.in`
 - `SMTP_PORT`: defaults to `465`
 - `SENDER_EMAIL` and `SMTP_PASSWORD`: Zoho SMTP account credentials
@@ -37,7 +37,8 @@ Open `http://127.0.0.1:8000`. The API binds to localhost only. Ensure Supabase
 RLS permits the selected keys to access the required columns. Before sending
 payment confirmations, run
 [`payment_confirmation_schema.sql`](./payment_confirmation_schema.sql) in the
-second project's Supabase SQL Editor. It extends `verified_teams` with the
+second project's Supabase SQL Editor. It creates `verified_teams_9jan` from the
+existing table structure and extends it with the
 registration fields and a Boolean `payment_confirmation_email_sent` flag, and
 adds a unique registration ID index to prevent duplicate mirror rows. It also
 preserves the existing `VERIFIED`/`CANCELLED` payment statuses while allowing

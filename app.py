@@ -14,7 +14,7 @@ from mail_sender import send_payment_confirmation, send_reply
 
 
 TABLE = "innovatia_2026_registrations"
-PAYMENTS_TABLE = "verified_teams"
+PAYMENTS_TABLE = "verified_teams_9jan"
 PAGE_SIZE = 50
 QUERY_FIELDS = (
     "registration_id,payment_status,m1_name,m1_email,m2_name,m2_email,"
@@ -67,6 +67,34 @@ def supabase_request(query, method="GET", payload=None, prefer=None):
     if not isinstance(result, list):
         raise RuntimeError("Supabase returned an unexpected response.")
     return result
+
+
+def supabase_count(query):
+    """Return an exact PostgREST count without loading all matching rows."""
+    base_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
+    api_key = os.environ.get("SUPABASE_KEY", "")
+    if not base_url or not api_key:
+        raise RuntimeError("Set SUPABASE_URL and SUPABASE_KEY environment variables.")
+    count_query = dict(query)
+    count_query["select"] = "registration_id"
+    url = f"{base_url}/rest/v1/{TABLE}?{urlencode(count_query, doseq=True)}"
+    request = Request(
+        url,
+        headers={
+            "apikey": api_key,
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            "Prefer": "count=exact",
+            "Range": "0-0",
+        },
+        method="HEAD",
+    )
+    with urlopen(request, timeout=20) as response:
+        content_range = response.headers.get("Content-Range", "")
+    total = content_range.rsplit("/", 1)[-1]
+    if not total.isdigit():
+        raise RuntimeError("Supabase did not return an exact participant count.")
+    return int(total)
 
 
 def mark_registration_email_sent(registration_id, column):
@@ -125,7 +153,7 @@ def get_verified_team(registration_id):
     )
     if len(rows) > 1:
         raise RuntimeError(
-            "Multiple verified_teams rows match this registration ID; resolve duplicates first."
+            "Multiple verified_teams_9jan rows match this registration ID; resolve duplicates first."
         )
     return rows[0] if rows else None
 
@@ -176,6 +204,20 @@ def sync_verified_team(registration, payment_sent=False):
         )
 
 
+def sync_approved_registrations():
+    """Copy all source-approved rows into the innovatia27 January target table."""
+    approved = supabase_request(
+        {
+            "select": COPY_FIELDS,
+            "verification_status": "eq.true",
+            "order": "registration_id.asc",
+        }
+    )
+    for registration in approved:
+        sync_verified_team(registration)
+    return len(approved)
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     def send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
@@ -218,6 +260,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
         if path.path == "/api/registrations":
             try:
+                total_count = supabase_count(
+                    {"suggestions_query": ["not.is.null", "neq."]}
+                )
                 rows = supabase_request(
                     {
                         "select": QUERY_FIELDS,
@@ -233,6 +278,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     200,
                     {
                         "registrations": rows,
+                        "total_count": total_count,
                         "has_more": len(rows) == PAGE_SIZE,
                         "next_offset": offset + len(rows),
                     },
@@ -246,6 +292,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            sync_approved_registrations()
+            total_count = supabase_count({})
             rows = supabase_request(
                 {
                     "select": PAYMENT_LIST_FIELDS,
@@ -280,6 +328,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 200,
                 {
                     "registrations": rows,
+                    "total_count": total_count,
                     "has_more": len(rows) == PAGE_SIZE,
                     "next_offset": offset + len(rows),
                 },
@@ -472,7 +521,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 503,
                 {
                     "error": (
-                        "Could not prepare the verified_teams record; no email was sent. "
+                        "Could not prepare the verified_teams_9jan record; no email was sent. "
                         "Apply payment_confirmation_schema.sql and check second-project access."
                     )
                 },
@@ -513,7 +562,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 {
                     "error": (
                         "Payment email was sent, but payment status and sent flags could "
-                        "not be updated. Check verified_teams before retrying."
+                        "not be updated. Check verified_teams_9jan before retrying."
                     ),
                     "email_sent": True,
                     "sent_recipients": sent_recipients,
@@ -530,7 +579,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 502,
                 {
                     "error": (
-                        "Payment emails were sent and verified_teams was updated, but "
+                        "Payment emails were sent and verified_teams_9jan was updated, but "
                         "payment_confirmation_email_sent could not be updated in the "
                         "original database. Check both records before retrying."
                     ),
