@@ -235,6 +235,7 @@
     let paymentHasMore = false;
     let totalQueryCount = 0;
     let totalPaymentCount = 0;
+    let totalConfirmationCount = 0;
     const list = document.getElementById("queryList");
 
     function element(tag, className, text) {
@@ -264,9 +265,7 @@
         document.getElementById("secondStatLabel").textContent = "Confirmations sent";
         document.getElementById("currentViewLabel").textContent = "Payments";
         document.getElementById("queryCount").textContent = totalPaymentCount;
-        document.getElementById("paidCount").textContent = paymentRegistrations.filter(
-          row => row.payment_confirmation_email_sent
-        ).length;
+        document.getElementById("paidCount").textContent = totalConfirmationCount;
       }
     }
 
@@ -421,6 +420,9 @@
         if (!response.ok) throw new Error(data.error || "Could not load payment registrations.");
         paymentRegistrations.push(...data.registrations);
         totalPaymentCount = data.total_count ?? paymentRegistrations.length;
+        totalConfirmationCount = data.total_confirmation_count ?? paymentRegistrations.filter(
+          row => row.payment_confirmation_email_sent
+        ).length;
         paymentOffset = data.next_offset;
         paymentHasMore = data.has_more;
         render();

@@ -213,9 +213,63 @@ def sync_approved_registrations():
             "order": "registration_id.asc",
         }
     )
-    for registration in approved:
-        sync_verified_team(registration)
-    return len(approved)
+    if not approved:
+        return 0
+
+    registration_ids = [str(row["registration_id"]) for row in approved]
+    existing_rows = payments_supabase_request(
+        {
+            "select": (
+                "id,registration_id,payment_status,verification_status,"
+                "payment_confirmation_email_sent,imported_at,verified_at"
+            ),
+            "registration_id": "in.(" + ",".join(registration_ids) + ")",
+        }
+    )
+    existing_by_id = {str(row["registration_id"]): row for row in existing_rows}
+    to_sync = [
+        row
+        for row in approved
+        if (
+            str(row["registration_id"]) not in existing_by_id
+            or existing_by_id[str(row["registration_id"])].get("verification_status") is not True
+        )
+    ]
+    if not to_sync:
+        return 0
+
+    now = datetime.now(timezone.utc).isoformat()
+    payloads = []
+    for registration in to_sync:
+        registration_id = str(registration["registration_id"])
+        existing = existing_by_id.get(registration_id, {})
+        payload = {field: registration.get(field) for field in COPY_FIELD_NAMES}
+        payload.update(
+            {
+                "team_size": 2 if registration.get("m2_name") else 1,
+                "payment_status": existing.get("payment_status") or "FALSE",
+                "verification_status": True,
+                "payment_confirmation_email_sent": bool(
+                    existing.get("payment_confirmation_email_sent", False)
+                ),
+                "imported_at": existing.get("imported_at") or now,
+            }
+        )
+        if existing.get("id"):
+            payload["id"] = existing["id"]
+        else:
+            payload["id"] = str(uuid4())
+        if existing.get("verified_at"):
+            payload["verified_at"] = existing["verified_at"]
+        payloads.append(payload)
+
+    payments_supabase_request(
+        {},
+        method="POST",
+        payload=payloads,
+        prefer="resolution=merge-duplicates,return=minimal",
+    )
+    return len(payloads)
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -294,6 +348,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             sync_approved_registrations()
             total_count = supabase_count({})
+            total_confirmation_count = supabase_count(
+                {"payment_confirmation_email_sent": "eq.true"}
+            )
             rows = supabase_request(
                 {
                     "select": PAYMENT_LIST_FIELDS,
@@ -329,6 +386,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 {
                     "registrations": rows,
                     "total_count": total_count,
+                    "total_confirmation_count": total_confirmation_count,
                     "has_more": len(rows) == PAGE_SIZE,
                     "next_offset": offset + len(rows),
                 },
