@@ -16,6 +16,10 @@ from mail_sender import send_reply, send_slot_change_confirmation
 TABLE = "innovatia_2026_registrations"
 OLD_PAYMENTS_TABLE = "verified_teams"
 PAYMENTS_TABLE = "verified_teams_9jan"
+# Verified from the main project's slot_date column: PostgreSQL date values are
+# returned by Supabase as ISO strings (YYYY-MM-DD).
+SLOT_9_DATE = "2027-01-09"
+SLOT_16_DATE = "2027-01-16"
 PAGE_SIZE = 50
 QUERY_FIELDS = (
     "registration_id,payment_status,m1_name,m1_email,m2_name,m2_email,"
@@ -23,7 +27,16 @@ QUERY_FIELDS = (
 )
 PAYMENT_LIST_FIELDS = (
     "registration_id,event_name,team_name,payment_amount,payment_status,"
-    "verification_status,m1_name,m1_email,m2_name,m2_email,query_email_sent,"
+    "verification_status,slot_date,m1_name,m1_email,m2_name,m2_email,"
+    "payment_confirmation_email_sent"
+)
+NEW_PAYMENT_LIST_FIELDS = PAYMENT_LIST_FIELDS + (
+    ",slot_change_email_sent,"
+    "slot_change_email_m1_sent,slot_change_email_m2_sent"
+)
+REGISTRATION_LIST_FIELDS = (
+    "registration_id,event_name,team_name,payment_amount,payment_status,"
+    "verification_status,slot_date,m1_name,m1_email,m2_name,m2_email,"
     "payment_confirmation_email_sent"
 )
 COPY_FIELDS = (
@@ -32,7 +45,7 @@ COPY_FIELDS = (
     "m1_food_preference,m1_name,m1_whatsapp,m1_year,m2_alt_phone,m2_college,"
     "m2_department,m2_email,m2_food_preference,m2_name,m2_whatsapp,m2_year,"
     "payment_amount,phone,registration_id,registration_type,team_name,"
-    "verification_status,year_of_study"
+    "payment_confirmation_email_sent,slot_date,verification_status,year_of_study"
 )
 COPY_FIELD_NAMES = tuple(COPY_FIELDS.split(","))
 
@@ -227,10 +240,36 @@ def delete_old_verified_team(registration_id):
         raise RuntimeError("The old verified_teams row was not deleted.")
 
 
+def mark_slot_change_recipient_sent(registration_id, member_number):
+    if member_number not in (1, 2):
+        raise ValueError("Invalid team-member number.")
+    column = f"slot_change_email_m{member_number}_sent"
+    payments_supabase_request(
+        {"registration_id": f"eq.{registration_id}"},
+        method="PATCH",
+        payload={column: True},
+        prefer="return=minimal",
+    )
+    existing = get_verified_team(registration_id) or {}
+    if existing.get("slot_change_email_m1_sent") and (
+        not existing.get("m2_email") or existing.get("slot_change_email_m2_sent")
+    ):
+        payments_supabase_request(
+            {"registration_id": f"eq.{registration_id}"},
+            method="PATCH",
+            payload={"slot_change_email_sent": True},
+            prefer="return=minimal",
+        )
+
+
 def get_verified_team(registration_id):
     rows = payments_supabase_request(
         {
-            "select": "registration_id,payment_status,payment_confirmation_email_sent,imported_at,verified_at",
+            "select": (
+                "registration_id,payment_status,slot_date,m1_email,m2_email,payment_confirmation_email_sent,"
+                "slot_change_email_sent,slot_change_email_m1_sent,"
+                "slot_change_email_m2_sent,imported_at,verified_at"
+            ),
             "registration_id": f"eq.{registration_id}",
             "limit": "2",
         }
@@ -250,17 +289,46 @@ def database_error_code(error):
     return str(body.get("code", "unknown"))
 
 
-def sync_verified_team(registration, payment_sent=False, moved_from_old=False):
+def http_error_detail(error):
+    try:
+        raw = error.read().decode("utf-8")
+        body = json.loads(raw)
+        message = body.get("message") or raw
+        code = body.get("code")
+        return f"HTTP {error.code} ({code}): {message}" if code else f"HTTP {error.code}: {message}"
+    except (ValueError, UnicodeDecodeError, OSError):
+        return f"HTTP {error.code}: {error.reason}"
+
+
+def sync_verified_team(
+    registration, payment_sent=False, moved_from_old=False, slot_date=None
+):
     registration_id = str(registration["registration_id"])
     existing = get_verified_team(registration_id)
     payload = {field: registration.get(field) for field in COPY_FIELD_NAMES}
     payload["team_size"] = 2 if registration.get("m2_name") else 1
-    payload["payment_status"] = (
-        "TRUE" if payment_sent else ((existing or {}).get("payment_status") or "FALSE")
-    )
+    preserved_status = (existing or {}).get("payment_status") or registration.get("payment_status")
+    if preserved_status not in ("TRUE", "FALSE", "VERIFIED", "CANCELLED", "PENDING"):
+        preserved_status = "FALSE"
+    payload["payment_status"] = "TRUE" if payment_sent else preserved_status
     payload["payment_confirmation_email_sent"] = bool(
         payment_sent
-        or (existing or {}).get("payment_confirmation_email_sent", False)
+        or (
+            (existing or {}).get("payment_confirmation_email_sent")
+            if existing
+            else registration.get("payment_confirmation_email_sent", False)
+        )
+    )
+    if slot_date is not None:
+        payload["slot_date"] = slot_date
+    payload["slot_change_email_m1_sent"] = bool(
+        (existing or {}).get("slot_change_email_m1_sent", False)
+    )
+    payload["slot_change_email_m2_sent"] = bool(
+        (existing or {}).get("slot_change_email_m2_sent", False)
+    )
+    payload["slot_change_email_sent"] = bool(
+        (existing or {}).get("slot_change_email_sent", False)
     )
     if moved_from_old:
         payload["moved_from_verified_teams_at"] = datetime.now(timezone.utc).isoformat()
@@ -333,13 +401,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
         if path.path == "/api/registrations":
             try:
-                total_count = supabase_count(
+                registration_view = params.get("view", ["queries"])[0]
+                if registration_view not in ("queries", "all"):
+                    self.send_json(400, {"error": "Registration view must be queries or all."})
+                    return
+                query_filter = (
                     {"suggestions_query": ["not.is.null", "neq."]}
+                    if registration_view == "queries"
+                    else {}
                 )
+                total_count = supabase_count(query_filter)
                 rows = supabase_request(
                     {
-                        "select": QUERY_FIELDS,
-                        "suggestions_query": ["not.is.null", "neq."],
+                        "select": QUERY_FIELDS if registration_view == "queries" else REGISTRATION_LIST_FIELDS,
+                        **query_filter,
                         "order": "registration_id.desc",
                         "limit": str(PAGE_SIZE),
                         "offset": str(offset),
@@ -356,8 +431,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         "next_offset": offset + len(rows),
                     },
                 )
-            except (HTTPError, URLError, OSError) as error:
-                print(f"Supabase request failed with {type(error).__name__}.")
+            except HTTPError as error:
+                detail = http_error_detail(error)
+                print(f"Registration request failed: {detail}")
+                self.send_json(502, {"error": f"Could not load registrations: {detail}"})
+            except (URLError, OSError) as error:
+                print(f"Supabase registration request failed with {type(error).__name__}.")
                 self.send_json(502, {"error": "Could not load registrations from Supabase."})
             except (RuntimeError, json.JSONDecodeError) as error:
                 print(f"Configuration or Supabase response error: {error}")
@@ -370,11 +449,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_json(400, {"error": "Payment list must be 16jan or 9jan."})
                 return
             payment_table = OLD_PAYMENTS_TABLE if requested_list == "16jan" else PAYMENTS_TABLE
-            list_filter = {}
+            list_filter = {
+                "verification_status": "eq.true",
+                "slot_date": f"eq.{SLOT_16_DATE if requested_list == '16jan' else SLOT_9_DATE}",
+            }
+            if requested_list == "9jan":
+                list_filter["slot_change_email_sent"] = "eq.true"
+            missing_slot_filter = {
+                "verification_status": "eq.true",
+                "slot_date": "is.null",
+            }
             total_count = payments_count(payment_table, list_filter)
-            total_confirmation_count = payments_count(
-                payment_table,
-                {**list_filter, "payment_confirmation_email_sent": "eq.true"}
+            total_confirmation_count = (
+                payments_count(payment_table, {**list_filter, "slot_change_email_sent": "eq.true"})
+                if requested_list == "9jan"
+                else 0
             )
             payment_request = (
                 old_payments_supabase_request
@@ -383,11 +472,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
             )
             rows = payment_request(
                 {
-                    "select": PAYMENT_LIST_FIELDS,
+                    "select": NEW_PAYMENT_LIST_FIELDS if requested_list == "9jan" else PAYMENT_LIST_FIELDS,
                     **list_filter,
                     "order": "registration_id.desc",
                     "limit": str(PAGE_SIZE),
                     "offset": str(offset),
+                }
+            )
+            missing_slot_date_count = payments_count(payment_table, missing_slot_filter)
+            missing_slot_date_rows = payment_request(
+                {
+                    "select": "registration_id,m1_name,m2_name",
+                    **missing_slot_filter,
+                    "order": "registration_id.asc",
+                    "limit": "200",
                 }
             )
             for row in rows:
@@ -400,19 +498,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "registrations": rows,
                     "total_count": total_count,
                     "total_confirmation_count": total_confirmation_count,
+                    "missing_slot_date_count": missing_slot_date_count,
+                    "missing_slot_date_rows": missing_slot_date_rows,
                     "has_more": len(rows) == PAGE_SIZE,
                     "next_offset": offset + len(rows),
                 },
             )
         except HTTPError as error:
-            print(f"Payment dashboard request failed with HTTP {error.code}.")
+            detail = http_error_detail(error)
+            print(f"Payment dashboard request failed: {detail}")
             self.send_json(
                 503,
                 {
-                    "error": (
-                        "The payment-list schema is not ready. Apply "
-                        "payment_confirmation_schema.sql in the payments Supabase project."
-                    )
+                    "error": f"Could not load {requested_list} registrations: {detail}"
                 },
             )
         except (URLError, OSError) as error:
@@ -579,29 +677,51 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
 
         row = rows[0]
-        members = {
-            str(row.get(f"m{number}_email") or "").casefold(): (
+        selected = [
+            (
+                number,
                 str(row.get(f"m{number}_email") or ""),
                 str(row.get(f"m{number}_name") or "Participant"),
             )
             for number in (1, 2)
             if row.get(f"m{number}_email")
-        }
-        selected = list(members.values())
+        ]
         if not selected:
             self.send_json(400, {"error": "This registration has no participant email addresses."})
             return
 
         event_name = str(row.get("event_name") or "Innovatia 2026")
         team_name = str(row.get("team_name") or "your team")
-        participant_names = ", ".join(name for _, name in selected)
+        participant_names = ", ".join(name for _, _, name in selected)
         payment_amount = (
             str(row["payment_amount"])
             if row.get("payment_amount") is not None
             else "Not specified"
         )
+        try:
+            sync_verified_team(
+                row,
+                moved_from_old=True,
+                slot_date=SLOT_9_DATE,
+            )
+        except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
+            detail = (
+                http_error_detail(error)
+                if isinstance(error, HTTPError)
+                else type(error).__name__
+            )
+            print(f"Slot-change preflight write failed: {detail}")
+            self.send_json(
+                503,
+                {"error": f"Could not prepare the 9 January row: {detail}"},
+            )
+            return
+
+        existing = get_verified_team(registration_id) or {}
         sent_recipients = []
-        for recipient_email, participant_name in selected:
+        for member_number, recipient_email, participant_name in selected:
+            if existing.get(f"slot_change_email_m{member_number}_sent"):
+                continue
             try:
                 send_slot_change_confirmation(
                     recipient_email=recipient_email,
@@ -613,13 +733,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     payment_amount=payment_amount,
                     confirmation_message=confirmation_message,
                 )
+                mark_slot_change_recipient_sent(registration_id, member_number)
                 sent_recipients.append(recipient_email)
-            except (RuntimeError, OSError, smtplib.SMTPException) as error:
-                print(f"Slot-change email failed with {type(error).__name__}.")
+            except (HTTPError, URLError, RuntimeError, OSError, ValueError, smtplib.SMTPException) as error:
+                detail = http_error_detail(error) if isinstance(error, HTTPError) else type(error).__name__
+                print(f"Slot-change email/recipient tracking failed: {detail}")
                 self.send_json(
                     502,
                     {
-                        "error": "Could not send the slot-change email to every participant.",
+                        "error": f"Could not complete delivery tracking for {recipient_email}: {detail}",
                         "sent_recipients": sent_recipients,
                         "failed_recipient": recipient_email,
                     },
@@ -627,7 +749,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
 
         try:
-            sync_verified_team(row, payment_sent=True, moved_from_old=True)
+            sync_verified_team(
+                row,
+                moved_from_old=True,
+                slot_date=SLOT_9_DATE,
+            )
         except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
             print(f"Slot-change emails sent; new-table sync failed with {type(error).__name__}.")
             self.send_json(
@@ -636,25 +762,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "error": (
                         "Slot-change emails were sent, but the new verified_teams_9jan "
                         "row could not be created. The old row was preserved."
-                    ),
-                    "email_sent": True,
-                    "sent_recipients": sent_recipients,
-                },
-            )
-            return
-        try:
-            mark_registration_email_sent(
-                registration_id, "payment_confirmation_email_sent"
-            )
-        except (HTTPError, URLError, OSError, RuntimeError, ValueError) as error:
-            print(f"Slot-change email sent; original database flag update failed with {type(error).__name__}.")
-            self.send_json(
-                502,
-                {
-                    "error": (
-                        "Slot-change email was sent and verified_teams_9jan was updated, but "
-                        "payment_confirmation_email_sent could not be updated in the "
-                        "original database. The old row was preserved."
                     ),
                     "email_sent": True,
                     "sent_recipients": sent_recipients,

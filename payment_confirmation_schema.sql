@@ -63,7 +63,7 @@ ALTER TABLE public.verified_teams_9jan
 
 ALTER TABLE public.verified_teams_9jan
   ADD CONSTRAINT verified_teams_9jan_payment_status_check
-  CHECK (payment_status IN ('VERIFIED', 'CANCELLED', 'TRUE', 'FALSE'));
+  CHECK (payment_status IN ('VERIFIED', 'CANCELLED', 'TRUE', 'FALSE', 'PENDING'));
 
 -- The app reads and upserts the January table. It does not receive broad
 -- DELETE access on the old table; deletion is restricted to the RPC below.

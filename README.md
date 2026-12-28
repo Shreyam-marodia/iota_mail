@@ -64,6 +64,34 @@ The dashboard does not automatically copy approved registrations. Use the
 `9 January registrations` tab reads the new table separately and shows its own
 registration and confirmation counts.
 
+## Current four-tab and slot-date workflow
+
+The dashboard has exactly four views:
+
+1. `Participant queries`: non-empty `suggestions_query` rows with the existing
+   reply workflow.
+2. `Total registrations`: every row from
+   `public.innovatia_2026_registrations`.
+3. `9 January registrations`: verified rows from `verified_teams_9jan` whose
+   `slot_date` is `2027-01-09` and whose slot-change email is complete.
+4. `16 January registrations`: verified rows from `verified_teams` whose
+   `slot_date` is `2027-01-16`, with the `Move to Jan 9` action.
+
+The main project's `slot_date` is a PostgreSQL `date`; Supabase returns its
+values in ISO format such as `2027-01-09` and `2027-01-16`. The verified-team
+tables originally did not contain `slot_date`, so run the separate
+`slot_date_schema.sql` script after reviewing it. The app reports and displays
+registration IDs whose verified-table `slot_date` is still null.
+
+`slot_date_schema.sql` also adds `slot_change_email_sent`,
+`slot_change_email_m1_sent`, and `slot_change_email_m2_sent` to the new table.
+The per-member flags make retries skip members whose emails were already
+recorded as delivered. A partially moved team remains in the 16 January tab
+and is excluded from the completed 9 January count until all emails succeed.
+
+Run both `payment_confirmation_schema.sql` and `slot_date_schema.sql` in the
+payments project's SQL Editor. Neither script deletes rows or drops columns.
+
 ## Detailed completed workflow
 
 ### Dashboard views
@@ -98,7 +126,7 @@ that the old row still needs cleanup.
 
 ### Email templates
 
-The slot-change email is defined in `slot_change_confirmation.html`. It is a
+The slot-change email is defined in `slot_date_change.html`. It is a
 multipart email containing both an HTML body and a plain-text fallback. It
 includes the participant name, team name, previous 16 January slot, new
 9 January slot, event, registration ID, payment amount, participant names, and

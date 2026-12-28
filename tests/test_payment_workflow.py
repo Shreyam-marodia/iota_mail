@@ -181,6 +181,36 @@ class PaymentConfirmationEmailTests(unittest.TestCase):
         self.assertIn("&lt;Payment confirmed&gt;", html_body)
         self.assertNotIn("<Payment confirmed>", html_body)
 
+    def test_slot_change_email_uses_separate_html_template(self):
+        smtp = MagicMock()
+        manager = MagicMock()
+        manager.__enter__.return_value = smtp
+        with patch.object(mail_sender, "SENDER_EMAIL", "sender@example.test"), patch.object(
+            mail_sender, "SMTP_PASSWORD", "test-only"
+        ), patch.object(mail_sender.smtplib, "SMTP_SSL", return_value=manager):
+            mail_sender.send_slot_change_confirmation(
+                "asha@example.test",
+                "<Asha>",
+                "<Asha>, Dev",
+                "<Team>",
+                "reg-123",
+                "Innovatia",
+                "1500 INR",
+                "<Approved> move request",
+            )
+
+        message = smtp.send_message.call_args.args[0]
+        html_body = next(
+            part.get_content()
+            for part in message.iter_parts()
+            if part.get_content_type() == "text/html"
+        )
+        self.assertIn("9 January 2027", html_body)
+        self.assertIn("16 January 2027", html_body)
+        self.assertIn("&lt;Asha&gt;", html_body)
+        self.assertIn("&lt;Approved&gt; move request", html_body)
+        self.assertNotIn("<Approved> move request", html_body)
+
 
 if __name__ == "__main__":
     unittest.main()

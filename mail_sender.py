@@ -118,7 +118,7 @@ def send_slot_change_confirmation(
     if not SENDER_EMAIL or not SMTP_PASSWORD:
         raise RuntimeError("Set SENDER_EMAIL and SMTP_PASSWORD environment variables.")
 
-    template = Path(__file__).with_name("slot_change_confirmation.html").read_text(
+    template = Path(__file__).with_name("slot_date_change.html").read_text(
         encoding="utf-8"
     )
     replacements = {
